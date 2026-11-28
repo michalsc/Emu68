@@ -3,6 +3,7 @@ project(Emu68 VERSION 1.1.0)
 set(PROJECT_VERSION 1.1.0-beta.2)
 
 option(ENABLE_DISASM "Enable disassembler" OFF)
+option(ENABLE_SWD_68K "Enable optional 68k SWD debug/automation agent (BCM2712)" OFF)
 
 include(cmake/verstring.cmake)
 include(cmake/firmware_download.cmake)
@@ -284,6 +285,10 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
             install(FILES ${CMAKE_SOURCE_DIR}/scripts/config.txt DESTINATION .)
         endif()
         add_compile_definitions(RASPI BCM2712)
+        if(ENABLE_SWD_68K)
+            message("-- Enabling optional SWD_68K debug agent")
+            add_compile_definitions(SWD_68K)
+        endif()
     elseif(${TARGET} STREQUAL "pbpro")
         list(APPEND TARGET_FILES
             src/pine64/start_pbpro.c

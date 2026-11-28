@@ -1620,7 +1620,18 @@ void boot(void *dtree)
         /* Dedicated 4 KiB uncached page for BCM2712 thermal fan controller (PA 0x3E0C0000 -> M68k 0xF22C0000) */
         mmu_map(0x3e0c0000ULL, 0xf22c0000ULL, 0x1000ULL,
                 MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_UNCACHED, 0);
+#ifdef SWD_68K
+        /* Optional SWD_68K: map 256 KiB uncached shared-RAM mailbox (PA 0x3E080000 -> M68k 0xF2280000) */
+        mmu_map(0x3e080000ULL, 0xf2280000ULL, 0x40000ULL,
+                MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_UNCACHED, 0);
+#endif
         asm volatile("dsb sy; tlbi vmalle1; dsb sy; isb" ::: "memory");
+#ifdef SWD_68K
+        {
+            volatile uint32_t *smcp = (volatile uint32_t *)0xf2280000ULL;
+            for (int i = 0; i < 64; i++) smcp[i] = 0;
+        }
+#endif
 #ifdef PISTORM
         {
             extern void bcm2712_fan_init(uint32_t min_pct);

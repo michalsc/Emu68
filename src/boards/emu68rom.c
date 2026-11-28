@@ -32,6 +32,9 @@ __attribute__((aligned(4096)))
 #include "bcm2712_rp1.h"
 #include "./brcm-emmc-bcm2712.device.h"
 #endif
+#ifdef SWD_68K
+#include "./swd_68k_romtag.h"
+#endif
 
 static struct { 
     void *rom_base;
@@ -47,6 +50,9 @@ static struct {
     { brcm_emmc_bcm2712_device, sizeof(brcm_emmc_bcm2712_device), 0 },
 #endif
     { __68040_library, sizeof(__68040_library), 0 },
+#ifdef SWD_68K
+    { (void *)swdagent_resident, sizeof(swdagent_resident), 0 },
+#endif
 #ifndef BCM2712
     { mailbox_resource, sizeof(mailbox_resource), 0},
 #endif
