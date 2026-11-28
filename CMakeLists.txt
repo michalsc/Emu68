@@ -380,8 +380,6 @@ add_custom_command(
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-add_dependencies(Emu68.elf ppc_rom)
-
 add_subdirectory(external)
 
 target_link_libraries(Emu68.elf libdeflate_static)
