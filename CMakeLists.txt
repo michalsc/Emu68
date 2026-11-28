@@ -15,11 +15,20 @@ get_verstring(VERSTRING)
 get_git_sha(GIT_SHA)
 
 set(CMAKE_C_EXTENSIONS ON)
-set(CMAKE_C_STANDARD 23)
+if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS 13.0)
+    set(CMAKE_C_STANDARD 11)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -include stdbool.h -Dstatic_assert=_Static_assert")
+else()
+    set(CMAKE_C_STANDARD 23)
+endif()
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(CMAKE_CXX_EXTENSIONS ON)
-set(CMAKE_CXX_STANDARD 23)
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13.0)
+    set(CMAKE_CXX_STANDARD 20)
+else()
+    set(CMAKE_CXX_STANDARD 23)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Preserve flags used by Emu68 m68k and PPC context
@@ -45,7 +54,7 @@ set(M68K_SAVED_TEMPS
          -fcall-saved-x8 -fcall-saved-x9 -fcall-saved-x10 -fcall-saved-x11"
 )
 
-set(SUPPORTED_TARGETS "raspi64" "pbpro" "rockpro64" "virt")
+set(SUPPORTED_TARGETS "raspi64" "bcm2712" "pbpro" "rockpro64" "virt")
 set(TARGET "raspi64" CACHE STRING "One of target machines: ${SUPPORTED_TARGETS}")
 set_property(CACHE TARGET PROPERTY STRINGS ${SUPPORTED_TARGETS})
 
@@ -256,6 +265,25 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
             install(FILES ${CMAKE_SOURCE_DIR}/scripts/config.txt DESTINATION .)
         endif()
         add_compile_definitions(RASPI)
+    elseif(${TARGET} STREQUAL "bcm2712")
+        list(APPEND TARGET_FILES
+            src/bcm2712/support_bcm2712.c
+        )
+        include_directories(src/bcm2712)
+        if(${VARIANT} STREQUAL "pistorm")
+            list(APPEND TARGET_FILES
+                src/pistorm/ps_bcm2712_efinix.c
+            )
+            file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/include)
+            bin_to_header(${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps32_bcm2712.bin.gz)
+            configure_file(scripts/config_pistorm.txt scripts/config.txt @ONLY)
+            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME Emu68-${TARGET}-${VARIANT}.gz)
+            install(FILES ${CMAKE_BINARY_DIR}/scripts/config.txt DESTINATION .)
+        else()
+            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION .)
+            install(FILES ${CMAKE_SOURCE_DIR}/scripts/config.txt DESTINATION .)
+        endif()
+        add_compile_definitions(RASPI BCM2712)
     elseif(${TARGET} STREQUAL "pbpro")
         list(APPEND TARGET_FILES
             src/pine64/start_pbpro.c
@@ -280,14 +308,23 @@ endif()
 if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
     message("-- Selected variant: ${VARIANT}")
     if(${VARIANT} STREQUAL "pistorm" OR ${VARIANT} STREQUAL "pistorm-classic")
-        if(${TARGET} STREQUAL "raspi64")
+        if(${TARGET} STREQUAL "raspi64" OR ${TARGET} STREQUAL "bcm2712")
             add_compile_definitions(PISTORM_ANY_MODEL)
             if(${VARIANT} STREQUAL "pistorm")
                 add_compile_definitions(PISTORM)
-                list(APPEND BASE_FILES
-                    src/pistorm/ps_protocol.c
-                )
+                if(${TARGET} STREQUAL "bcm2712")
+                    list(APPEND BASE_FILES
+                        src/pistorm/ps_bcm2712_protocol.c
+                    )
+                else()
+                    list(APPEND BASE_FILES
+                        src/pistorm/ps_protocol.c
+                    )
+                endif()
             else()
+                if(${TARGET} STREQUAL "bcm2712")
+                    message(FATAL_ERROR "PiStorm Classic variant is only supported on raspi64 target.")
+                endif()
                 add_compile_definitions(PISTORM_CLASSIC)
                 list(APPEND BASE_FILES
                     src/pistorm/ps_classic_protocol.c
@@ -376,9 +413,13 @@ target_compile_options(Emu68.elf
 add_custom_command(
     TARGET Emu68.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -v -O binary "${CMAKE_BINARY_DIR}/Emu68.elf" "${CMAKE_BINARY_DIR}/Emu68.img"
-    COMMAND ${GZIP} -f "${CMAKE_BINARY_DIR}/Emu68.img"
+    COMMAND ${GZIP} -k -f "${CMAKE_BINARY_DIR}/Emu68.img"
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
+
+if(${TARGET} STREQUAL "bcm2712" AND ${VARIANT} STREQUAL "pistorm")
+    add_dependencies(Emu68.elf firmware_ps32_bcm2712.bin.gz_header)
+endif()
 
 add_subdirectory(external)
 
