@@ -28,6 +28,10 @@ __attribute__((aligned(4096)))
 #include "./powerpc.library.h"
 #include "./gic400.library.h"
 #include "./cma.resource.h"
+#ifdef BCM2712
+#include "bcm2712_rp1.h"
+#include "./brcm-emmc-bcm2712.device.h"
+#endif
 
 static struct { 
     void *rom_base;
@@ -35,14 +39,22 @@ static struct {
     uint32_t load_size;
 } roms[] = {
     { devicetree_resource, sizeof(devicetree_resource), 0},
+#ifndef BCM2712
     { unicam_resource, sizeof(unicam_resource), 0 },
     { brcm_sdhc_device, sizeof(brcm_sdhc_device), 0 },
     { brcm_emmc_device, sizeof(brcm_emmc_device), 0 },
+#else
+    { brcm_emmc_bcm2712_device, sizeof(brcm_emmc_bcm2712_device), 0 },
+#endif
     { __68040_library, sizeof(__68040_library), 0 },
+#ifndef BCM2712
     { mailbox_resource, sizeof(mailbox_resource), 0},
+#endif
     { powerpc_library, sizeof(powerpc_library), 0 },
     { gic400_library, sizeof(gic400_library), 0 },
+#ifndef BCM2712
     { cma_resource, sizeof(cma_resource), 0 },
+#endif
     { NULL, 0, 0 }
 };
 
@@ -175,6 +187,10 @@ static void build_fdt()
 
     fdt.totalsize += strings_len + data_len * sizeof(uint32_t);
 
+    if (fdt_base) {
+        tlsf_free(tlsf, fdt_base);
+        fdt_base = NULL;
+    }
     fdt_base = tlsf_malloc_aligned(tlsf, (fdt.totalsize + 4095) & ~4095, 4096);
     *fdt_base = fdt;
     fdt_base->off_mem_rsvmap = sizeof(struct fdt_header);
@@ -199,6 +215,9 @@ static void build_fdt()
     This is a Z3 ROM board with SDHC driver. More details can be found in the Emu68-tools repository.
     The board is provided with its own m68k ROM with the driver inside. No ARM-side code is used in this board.
 */
+
+static void *saved_rom_modules = NULL;
+static uint32_t saved_rom_alloc_len = 0;
 
 static void map(struct ExpansionBoard *board)
 {
@@ -225,7 +244,17 @@ static void map(struct ExpansionBoard *board)
 
     total_length = (total_length + 4095) & ~4095;
 
-    rom_modules = tlsf_malloc_aligned(tlsf, total_length, 4096);
+    if (saved_rom_modules && saved_rom_alloc_len >= total_length) {
+        rom_modules = saved_rom_modules;
+        memset(rom_modules, 0, total_length);
+    } else {
+        if (saved_rom_modules) {
+            tlsf_free(tlsf, saved_rom_modules);
+        }
+        saved_rom_modules = tlsf_malloc_aligned(tlsf, total_length, 4096);
+        saved_rom_alloc_len = total_length;
+        rom_modules = saved_rom_modules;
+    }
 
     mmu_map(mmu_virt2phys((uintptr_t)rom_modules), board->map_base + 0x1000, total_length, MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_READ_ONLY | MMU_ATTR_CACHED, 0);
 
@@ -257,6 +286,8 @@ static void map(struct ExpansionBoard *board)
             virt_base = (void*)((uintptr_t)virt_base + size);
         }
     }
+    clear_entire_dcache();
+    __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
 }
 
 static struct ExpansionBoard board = {
