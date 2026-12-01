@@ -4492,6 +4492,47 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             EMIT_GetFPUFlags(ctx, fpsr);
         }
     }
+    /*
+        FTRAPcc. Its encoding is FScc with the EA field 111:010/011/100, which is not a valid
+        FScc destination, so it has to be caught before the FScc case below.
+    */
+    else if ((opcode & 0xfff8) == 0xf278 && (opcode & 7) >= 2 && (opcode & 7) <= 4 && (opcode2 & 0xffc0) == 0)
+    {
+        uint32_t source = (uint32_t)(uintptr_t)(ctx->tc_M68kCodePtr - 1);
+        uint8_t predicate = opcode2 & 0x3f;
+
+        /* Skip the optional operand: one word for .W, two words for .L */
+        if ((opcode & 7) == 2)
+            ext_count += 1;
+        else if ((opcode & 7) == 3)
+            ext_count += 2;
+
+        EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
+        ctx->tc_M68kCodePtr += ext_count;
+        EMIT_FlushPC(ctx);
+
+        /* If condition is TRUE, always generate exception */
+        if ((predicate & 0x0f) == F_CC_T)
+        {
+            EMIT_Exception(ctx, VECTOR_TRAPcc, 2, source);
+            EMIT(ctx, INSN_TO_LE(0xffffffff));
+        }
+        /* If condition is FALSE, never generate exception, otherwise test FPSR */
+        else if ((predicate & 0x0f) != F_CC_F)
+        {
+            uint32_t *tmpptr;
+            uint8_t success_condition = EMIT_TestFPUCondition(ctx, predicate);
+
+            tmpptr = ctx->tc_CodePtr++;
+            EMIT_Exception(ctx, VECTOR_TRAPcc, 2, source);
+            *tmpptr = b_cc(success_condition ^ 1, ctx->tc_CodePtr - tmpptr);
+            EMIT(ctx, 
+                (uint32_t)(uintptr_t)tmpptr,
+                1, 0,
+                INSN_TO_LE(0xfffffffe)
+            );
+        }
+    }
     /* FScc */
     else if ((opcode & 0xffc0) == 0xf240 && (opcode2 & 0xffc0) == 0)
     {
