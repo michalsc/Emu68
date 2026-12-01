@@ -120,10 +120,10 @@ double const __attribute__((used)) FPUConstants[128] = {
     [C_10P64] =     1E64,               /* Official */
     [C_10P128] =    1E128,              /* Official */
     [C_10P256] =    1E256,              /* Official */
-    [C_10P512] =    0x1.fffffep+127f,           /* Official 1E512 - too large for double! */
-    [C_10P1024] =   0x1.fffffep+127f,           /* Official 1E1024 - too large for double! */
-    [C_10P2048] =   0x1.fffffep+127f,           /* Official 1E2048 - too large for double! */
-    [C_10P4096] =   0x1.fffffep+127f,           /* Official 1E4096 - too large for double! */
+    [C_10P512] =    __builtin_inf(),            /* Official 1E512 - too large for double: +inf */
+    [C_10P1024] =   __builtin_inf(),            /* Official 1E1024 - too large for double: +inf */
+    [C_10P2048] =   __builtin_inf(),            /* Official 1E2048 - too large for double: +inf */
+    [C_10P4096] =   __builtin_inf(),            /* Official 1E4096 - too large for double: +inf */
 
     [C_TWO54] =     1.80143985094819840000e+16,
     [C_LN2HI] =     6.93147180369123816490e-01,
