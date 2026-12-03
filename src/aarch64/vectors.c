@@ -399,6 +399,17 @@ int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
         return 1;
     }
 
+    if (far == globals.putmsg_port_addr) {
+        if (size == 4) {
+            kprintf((const char *)value);
+            return 1;
+        }
+        else if (size == 1) {
+            kprintf("%c", value);
+            return 1;
+        }
+    }
+
     if (far >= 0xff000000 && far <= 0xff00ffff) {
         kprintf("Z3 write access with far %08x, size %d, value %08x\n", far, size, value);
     }
