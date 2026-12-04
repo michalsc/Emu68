@@ -112,6 +112,7 @@ uint32_t EMIT_BSR(struct TranslatorContext *ctx, uint16_t opcode) __attribute__(
 
 uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
 {
+    uint16_t *other_pc;
     uint32_t *tmpptr;
     uint8_t m68k_condition = (opcode >> 8) & 15;
     intptr_t branch_target = (intptr_t)ctx->tc_M68kCodePtr;
@@ -206,6 +207,8 @@ uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
             EMIT_LoadImmediate(ctx, 0, local_pc_off_16);
             EMIT(ctx, add_reg(REG_PC, REG_PC, 0, LSL, 0));
         }
+
+        other_pc = (uint16_t *)branch_target;
     }
     else
     {
@@ -218,6 +221,7 @@ uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
             EMIT(ctx, add_reg(REG_PC, REG_PC, 0, LSL, 0));
         }
 
+        other_pc = ctx->tc_M68kCodePtr;
         ctx->tc_M68kCodePtr = (uint16_t *)branch_target;
     }
 
@@ -269,7 +273,7 @@ uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
     }
 
     /* Insert local exit */
-    EMIT_LocalExit(ctx, 1);
+    bool inner_loop = EMIT_LocalExit(ctx, 1, other_pc);
     uint32_t *exit_code_end = ctx->tc_CodePtr;
 
     /* Insert fixup location */
@@ -277,6 +281,7 @@ uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
         exit_code_end - tmpptr,
         fixup_type,
         exit_code_end - exit_code_start,
+        inner_loop,
         INSN_TO_LE(MARKER_EXIT_BLOCK)
     );
 

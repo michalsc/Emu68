@@ -240,7 +240,62 @@ uint8_t reg_Load96;
 uint8_t reg_Save96;
 uint32_t val_FPIAR;
 
-void EMIT_LocalExit(struct TranslatorContext *ctx, uint32_t insn_fixup)
+bool EMIT_LocalExit(struct TranslatorContext *ctx, uint32_t insn_fixup, uint16_t *pc)
+{
+    uint8_t cpuctx = 0xff;
+    /* Check if inner option is an option */
+    bool inner_loop = ctx->tc_OrigM68kCodePtr == pc;
+    (void)pc;
+    if (inner_loop) {
+        //kprintf("[JIT] Doing inner loop from local exit!\n");
+        cpuctx = RA_GetCTX(ctx);
+    }
+
+#if EMU68_INSN_COUNTER
+    EMIT(ctx, mov_simd_to_reg(0, CTX_INSN_COUNT));
+#endif
+
+    RA_StoreDirtyFPURegs(ctx);
+    RA_StoreDirtyM68kRegs(ctx);
+
+    EMIT_FlushPC(ctx);
+
+    RA_FlushCTX(ctx);
+    RA_StoreCC(ctx);
+    RA_StoreFPCR(ctx);
+    RA_StoreFPSR(ctx);
+    
+    if (inner_loop) {
+        EMIT(ctx, ldr64_offset(cpuctx, 1, __builtin_offsetof(struct M68KState, INT64)));
+    }
+    
+#if EMU68_INSN_COUNTER
+    EMIT(ctx,
+        add64_immed(0, 0, (insn_count + insn_fixup) & 0xfff),
+        mov_reg_to_simd(CTX_INSN_COUNT, 0)
+    );
+#else
+    (void)insn_fixup;
+#endif
+    if (val_FPIAR != 0xffffffff)
+    {
+        EMIT_LoadImmediate(ctx, 0, val_FPIAR);
+        EMIT(ctx, 
+            mov_reg_to_simd(REG_FPIAR, 0)
+        );
+    }
+
+    if (inner_loop)
+    {
+        EMIT(ctx, cbz_64(1, 0));
+    }
+
+    EMIT(ctx, bx_lr());
+
+    return inner_loop;
+}
+
+void EMIT_LocalExitNoLoop(struct TranslatorContext *ctx, uint32_t insn_fixup)
 {
 #if EMU68_INSN_COUNTER
     EMIT(ctx, mov_simd_to_reg(0, CTX_INSN_COUNT));
@@ -288,7 +343,6 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 {
     struct List exitList;
     m68k_entry_point = M68kCodePtr;
-    uint16_t *orig_m68kcodeptr = M68kCodePtr;
     uintptr_t hash = (uintptr_t)M68kCodePtr;
     int var_EMU68_MAX_LOOP_COUNT = (__m68k_state->JIT_CONTROL >> JCCB_LOOP_COUNT) & JCCB_LOOP_COUNT_MASK;
     if (var_EMU68_MAX_LOOP_COUNT == 0)
@@ -302,6 +356,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
     ctx.tc_CodePtr = arm_start;
     ctx.tc_CodeStart = arm_start;
     ctx.tc_CodeEnd = arm_end;
+    ctx.tc_OrigM68kCodePtr = M68kCodePtr;
     ctx.tc_M68kCodePtr = M68kCodePtr;
     ctx.tc_M68kCodeStart = M68kCodePtr;
 
@@ -424,8 +479,9 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
         {
             struct ExitBlock *eb;
             
-            ctx.tc_CodePtr -= 4;
+            ctx.tc_CodePtr -= 5;
             
+            bool inner_loop = ctx.tc_CodePtr[3];
             uint32_t insn_count = ctx.tc_CodePtr[2];
             uint32_t fixup_type = ctx.tc_CodePtr[1];
             uint32_t fixup_target = ctx.tc_CodePtr[0];
@@ -434,6 +490,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
             eb->eb_Type = MARKER_EXIT_BLOCK;
             eb->eb_InstructionCount = insn_count;
+            eb->eb_LoopFixup = inner_loop;
             eb->eb_FixupType = fixup_type;
             eb->eb_FixupLocation = ctx.tc_CodePtr - fixup_target;
 
@@ -449,8 +506,9 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
         {
             struct DoubleExitBlock *eb;
 
-            ctx.tc_CodePtr -= 6;
+            ctx.tc_CodePtr -= 7;
 
+            bool inner_loop = ctx.tc_CodePtr[5];
             uint32_t insn_count = ctx.tc_CodePtr[4];
             uint32_t fixup2_type = ctx.tc_CodePtr[3];
             uint32_t fixup2_target = ctx.tc_CodePtr[2];
@@ -461,6 +519,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
             eb->eb_Type = MARKER_DOUBLE_EXIT;
             eb->eb_InstructionCount = insn_count;
+            eb->eb_LoopFixup = inner_loop;
             eb->eb_Fixup1Type = fixup1_type;
             eb->eb_Fixup1Location = ctx.tc_CodePtr - fixup1_target;
             eb->eb_Fixup2Type = fixup2_type;
@@ -498,7 +557,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
             if (!local_branch_done)
             {
-                EMIT_LocalExit(&ctx, 0);
+                EMIT_LocalExitNoLoop(&ctx, 0);
             }
             int distance = ctx.tc_CodePtr - tmpptr;
 
@@ -530,7 +589,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             }
         }
 
-        if (!break_loop && (orig_m68kcodeptr == ctx.tc_M68kCodePtr))
+        if (!break_loop && (ctx.tc_OrigM68kCodePtr == ctx.tc_M68kCodePtr))
         {
             inner_loop = TRUE;
 
@@ -550,7 +609,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
         }
     }
 
-    if (orig_m68kcodeptr != ctx.tc_M68kCodePtr) inner_loop = FALSE;
+    if (ctx.tc_OrigM68kCodePtr != ctx.tc_M68kCodePtr) inner_loop = FALSE;
 
     uint32_t *out_code = ctx.tc_CodePtr;
     uint32_t *tmpptr = ctx.tc_CodePtr;
@@ -631,6 +690,10 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
                 EMIT(&ctx, eb2->eb_ARMCode[i]);
             }
 
+            if (eb2->eb_LoopFixup) {
+                ctx.tc_CodePtr[-2] |= LE32(((ctx.tc_CodeStart - ctx.tc_CodePtr + 2) & 0x7ffff) << 5);
+            }
+
             switch (eb2->eb_Fixup1Type)
             {
                 case FIXUP_BCC:
@@ -678,6 +741,10 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             for (unsigned i = 0; i < eb->eb_InstructionCount; i++)
             {
                 EMIT(&ctx, eb->eb_ARMCode[i]);
+            }
+
+            if (eb->eb_LoopFixup) {
+                ctx.tc_CodePtr[-2] |= LE32(((ctx.tc_CodeStart - ctx.tc_CodePtr + 2) & 0x7ffff) << 5);
             }
 
             switch (eb->eb_FixupType)
