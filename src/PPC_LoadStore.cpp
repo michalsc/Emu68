@@ -666,6 +666,9 @@ int lbzu(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
 
+    /* Invalid form */
+    if (ra == 0 || ra == rd) return -1;
+
     GPR base = tc->mapGPRForReadAndWrite(ra);
     GPR reg = tc->mapGPRForWrite(rd);
 
@@ -802,6 +805,9 @@ int lhau(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
+
+    /* Invalid form */
+    if (ra == 0 || ra == rd) return -1;
 
     GPR base = tc->mapGPRForReadAndWrite(ra);
     GPR reg = tc->mapGPRForWrite(rd);
@@ -969,6 +975,9 @@ int lhzu(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
 
+    /* Invalid form */
+    if (ra == 0 || ra == rd) return -1;
+
     GPR base = tc->mapGPRForReadAndWrite(ra);
     GPR reg = tc->mapGPRForWrite(rd);
 
@@ -1107,6 +1116,9 @@ int lwzu(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
+
+    /* Invalid form */
+    if (ra == 0 || ra == rd) return -1;
 
     GPR base = tc->mapGPRForReadAndWrite(ra);
     GPR reg = tc->mapGPRForWrite(rd);
