@@ -88,16 +88,18 @@ extern "C" {
 
 #define ATTR_DEVICE_nGnRnE  0x00
 #define ATTR_DEVICE_nGnRE   0x04
+#define ATTR_DEVICE_GRE     0x0c
 #define ATTR_NOCACHE        0x44
 #define ATTR_CACHED         0xff
 #define ATTR_WRTHROUGH      0xbb
 
 /* Keep MMU_ATTR_ENTRIES and following MMU_ATTR_x in sync!!!! */
-#define MMU_ATTR_ENTRIES ((ATTR_CACHED << 8) | (ATTR_DEVICE_nGnRE) | (ATTR_NOCACHE << 16) | (ATTR_WRTHROUGH << 24))
+#define MMU_ATTR_ENTRIES ((ATTR_CACHED << 8) | (ATTR_DEVICE_nGnRE) | (ATTR_NOCACHE << 16) | (ATTR_WRTHROUGH << 24) | (0x0c << 32))
 #define MMU_ATTR_CACHED         MMU_ATTR(1)
 #define MMU_ATTR_DEVICE         MMU_ATTR(0)
 #define MMU_ATTR_UNCACHED       MMU_ATTR(2)
 #define MMU_ATTR_WRITETHROUGH   MMU_ATTR(3)
+#define MMU_ATTR_DEVICE_GRE     MMU_ATTR(4)
 
 #define SP      31  /* 31 encodes SP base, or */
 #define ZR      31  /* Zero register, depending on usage */

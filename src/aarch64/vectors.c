@@ -149,7 +149,9 @@ void  __attribute__((used)) __stub_vectors()
 "       .balign 0x80                    \n"
 "curr_el_spx_irq:                       \n" // The exception handler for an IRQ exception from 
 "       stp x0, x1, [sp, -16]!          \n" // the current EL using the current SP.
-"       mrs x0, MPIDR_EL1               \n" // Check CPU core id
+"       mrs x0, MPIDR_EL1               \n" // Check CPU core id (Aff0 on A53/A72, Aff1 on A76)
+"       lsr x1, x0, #8                  \n"
+"       orr x0, x0, x1                  \n"
 "       tst x0, #3                      \n" // if Core ID != 0
 "       b.ne 2f                         \n" // Go to SysHandler
 "       mrs x0, SPSR_EL1                \n" // Get SPSR
@@ -174,7 +176,9 @@ void  __attribute__((used)) __stub_vectors()
 "       .balign 0x80                    \n"
 "curr_el_spx_fiq:                       \n" // The exception handler for an FIQ from 
 "       stp x0, x1, [sp, -16]!          \n" // the current EL using the current SP.
-"       mrs x0, MPIDR_EL1               \n" // Check CPU core id
+"       mrs x0, MPIDR_EL1               \n" // Check CPU core id (Aff0 on A53/A72, Aff1 on A76)
+"       lsr x1, x0, #8                  \n"
+"       orr x0, x0, x1                  \n"
 "       tst x0, #3                      \n" // if Core ID != 0
 "       b.ne 2b                         \n" // Go to SysHandler
 "       mrs x0, SPSR_EL1                \n" // Get SPSR
@@ -328,6 +332,15 @@ uint32_t z2_ram_autoconf = 1;
 uint64_t z2_ram_base = 0;
 
 static uint32_t spoof_df0_id = 0;
+
+#ifdef BCM2712
+void bcm2712_reset_int_shadow(void)
+{
+    INT_shadow.INTENA = 0;
+    INT_shadow.INTREQ = 0;
+    INT_shadow.ARMPending = 0;
+}
+#endif
 
 // Amiga specific registers
 enum
@@ -2245,7 +2258,7 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     __asm__ volatile("mrs %0, FAR_EL1":"=r"(far));
     __asm__ volatile("mrs %0, MPIDR_EL1":"=r"(cpu_id));
    
-    cpu_id &= 3;
+    cpu_id = ((cpu_id >> 8) | cpu_id) & 3;
 
     if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
     {
@@ -2430,7 +2443,7 @@ void IRQHandler(uint32_t , uint64_t *)
     __asm__ volatile("mrs %0, FAR_EL1":"=r"(far));
     __asm__ volatile("mrs %0, MPIDR_EL1":"=r"(cpu_id));
    
-    cpu_id &= 3;
+    cpu_id = ((cpu_id >> 8) | cpu_id) & 3;
 
     /* Core 3 received IRQ */
     if (cpu_id == 3) {
