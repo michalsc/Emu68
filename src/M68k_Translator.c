@@ -243,9 +243,10 @@ uint32_t val_FPIAR;
 bool EMIT_LocalExit(struct TranslatorContext *ctx, uint32_t insn_fixup, uint16_t *pc)
 {
     uint8_t cpuctx = 0xff;
-    /* Check if inner option is an option */
+
+    /* Check if inner loop is an option */
     bool inner_loop = ctx->tc_OrigM68kCodePtr == pc;
-    (void)pc;
+
     if (inner_loop) {
         //kprintf("[JIT] Doing inner loop from local exit!\n");
         cpuctx = RA_GetCTX(ctx);
