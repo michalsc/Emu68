@@ -893,11 +893,10 @@ int lhz(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
 
-    GPR reg = tc->mapGPRForRead(rd);
-
     /* If Ra is 0, then address is the displacement, only */
     if (ra == 0) {
         GPR ea = GPR::allocate();
+        GPR reg = tc->mapGPRForWrite(rd);
 
         if (d < 0) {
             tc->emit( movn_immed_u16(ea, ~d & 0xffff, 0));
@@ -910,15 +909,18 @@ int lhz(PPCTranslatorContext *tc, uint32_t opcode)
         /* Ra is a register, check if displacement can be used for store directly */
         if (d >= 0 && d <= 0x1ffe && (d & 1) == 0) {
             GPR base = tc->mapGPRForRead(ra);
+            GPR reg = tc->mapGPRForWrite(rd);
             tc->emit( ldrh_offset(base, reg, d));
         }
         else if (d >= -256 && d <= 255) {
             GPR base = tc->mapGPRForRead(ra);
+            GPR reg = tc->mapGPRForWrite(rd);
             tc->emit( ldurh_offset(base, reg, d));
         }
         else {
             GPR ea = GPR::allocate();
             GPR base = tc->mapGPRForRead(ra);
+            GPR reg = tc->mapGPRForWrite(rd);
 
             if (d < 0) {
                 tc->emit( movn_immed_u16(ea, ~d & 0xffff, 0));
