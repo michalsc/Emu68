@@ -1594,7 +1594,7 @@ int lfs(PPCTranslatorContext *tc, uint32_t opcode)
         tc->emit(flds(reg, ea, 0));
     } else {
         /* Ra is a register, check if displacement can be used for store directly */
-        if (d >= 0 && d <= 0x3ffc && (d & 7) == 0) {
+        if (d >= 0 && d <= 0x3ffc && (d & 3) == 0) {
             tc->emit(flds_pimm(reg, base, d >> 2));
         }
         else if (d >= -256 && d <= 255) {
