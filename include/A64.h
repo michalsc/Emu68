@@ -36,11 +36,6 @@ extern "C" {
 #define WZR 31
 #define XZR 31
 
-/* Context pointer is stored in TPIDRRO_EL0 */
-/* SR is stored in TPIDR_EL0 */
-/* last_PC is stored in TPIDR_EL1 */
-
-
 #define A64_CC_EQ 0x00 /* Z=1 */
 #define A64_CC_NE 0x01 /* Z=0 */
 #define A64_CC_CS 0x02 /* C=1 */
