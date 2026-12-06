@@ -83,6 +83,7 @@ __asm__("   .section .startup           \n"
 "       mrs     x10, SCTLR_EL1      \n" /* If necessary, set endianess of EL1 and EL0 before fetching any data */
 "       orr     x10, x10, #(1 << 25) | (1 << 24)\n"
 "       msr     SCTLR_EL1, x10      \n"
+"       isb     sy                  \n" /* The new endianess is only guaranteed after a context sync: before any literal load */
 #endif
 /*
     At this point we have correct endianess and the code is executing, but we do not really know where
@@ -176,6 +177,7 @@ __asm__("   .section .startup           \n"
 "       mrs     x10, SCTLR_EL3      \n" /* If necessary, set endianess of EL3 before fetching any data */
 "       orr     x10, x10, #(1 << 25)\n"
 "       msr     SCTLR_EL3, x10      \n"
+"       isb     sy                  \n" /* The new endianess is only guaranteed after a context sync: before any literal load */
 #endif
 "       adr     x10, leave_EL2      \n" /* Fallback to continue_boot in EL2 here below */
 "       msr     ELR_EL3, x10        \n"
@@ -188,6 +190,7 @@ __asm__("   .section .startup           \n"
 "       mrs     x10, SCTLR_EL2      \n" /* If necessary, set endianess of EL2 before fetching any data */
 "       orr     x10, x10, #(1 << 25)\n"
 "       msr     SCTLR_EL2, x10      \n"
+"       isb     sy                  \n" /* The new endianess is only guaranteed after a context sync: before any literal load */
 #endif
 "       mrs     x10, MDCR_EL2       \n" /* Enable event counters */
 "       orr     x10, x10, #0x80     \n"
@@ -352,6 +355,7 @@ __asm__(
 "       mrs     x10, SCTLR_EL3      \n" /* If necessary, set endianess of EL3 before fetching any data */
 "       orr     x10, x10, #(1 << 25)\n"
 "       msr     SCTLR_EL3, x10      \n"
+"       isb     sy                  \n" /* The new endianess is only guaranteed after a context sync: before any literal load */
 #endif
 "       adr     x10, _sec_leave_EL2 \n" /* Fallback to continue_boot in EL2 here below */
 "       msr     ELR_EL3, x10        \n"
@@ -364,9 +368,11 @@ __asm__(
 "       mrs     x10, SCTLR_EL2      \n" /* If necessary, set endianess of EL2 before fetching any data */
 "       orr     x10, x10, #(1 << 25)\n"
 "       msr     SCTLR_EL2, x10      \n"
+"       isb     sy                  \n" /* The new endianess is only guaranteed after a context sync: before any literal load */
 "       mrs     x10, SCTLR_EL1      \n" /* If necessary, set endianess of EL1 and EL0 before fetching any data */
 "       orr     x10, x10, #(1 << 25) | (1 << 24)\n"
 "       msr     SCTLR_EL1, x10      \n"
+"       isb     sy                  \n"
 #endif
 "       mrs     x10, MDCR_EL2       \n" /* Enable event counters */
 "       orr     x10, x10, #0x80     \n"
