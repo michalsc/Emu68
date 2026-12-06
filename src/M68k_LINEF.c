@@ -2173,9 +2173,16 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             EMIT_GetFPUFlags(ctx, fpsr);
         }
     }
-    /* FNOP as well as FBF.W to *any* target */
-    else if (opcode == 0xf280)
+    /*
+        FNOP as well as FBF/FBSF (.W and .L) to *any* target. These never branch.
+        They must not reach the FBcc code below: there F maps to A64_CC_NV, and
+        on AArch64 a b.nv is taken unconditionally.
+    */
+    else if ((opcode & 0xffaf) == 0xf280)
     {
+        if (opcode & 0x0040)    /* 32-bit displacement */
+            ext_count++;
+
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
         ctx->tc_M68kCodePtr += ext_count;
         EMIT_FlushPC(ctx);
