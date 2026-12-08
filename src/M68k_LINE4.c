@@ -3427,6 +3427,8 @@ void check_cacr()
             
         __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));
 
+        /* Units were removed, all remaining ones and all links between them are not valid anymore */
+        __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
         LRU_InvalidateAll();
 
         if (keep != NULL)

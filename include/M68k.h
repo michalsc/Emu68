@@ -118,6 +118,8 @@ struct M68KState
     uint32_t JIT_CONTROL2;
 
     volatile uint8_t * PPC_EE_FLAG;
+
+    uint64_t JIT_EPOCH;
 };
 
 struct M68KTranslationUnit
@@ -181,6 +183,29 @@ struct DoubleExitBlock
 
 #define FIXUP_BCC           0x00000bcc
 #define FIXUP_TBZ           0x00000036
+
+/*
+    Chain slot embedded in the ARM code right after a chained unit exit. It links the exit
+    with the entry point of the translation unit for cs_M68kAddress. The link is valid as
+    long as cs_Epoch is equal to JIT_EPOCH.
+*/
+struct ChainSlot
+{
+    uint64_t    cs_ARMEntry;
+    uint64_t    cs_Epoch;
+    uint32_t    cs_M68kAddress;
+} __attribute__((packed, aligned(4), may_alias));
+
+#define CHAIN_EPOCH_NONE    0x8000000000000000ULL   /* never reached by JIT_EPOCH */
+
+/*
+    JIT_EPOCH is one 64-bit counter. Its upper half is the epoch of the translation units:
+    it advances when m68k code may have changed and every unit has to be verified again.
+    The lower half advances when units are removed. Links between units need the whole
+    value to be unchanged.
+*/
+#define JIT_EPOCH_UNITS(epoch)      ((uint32_t)((epoch) >> 32))
+#define JIT_EPOCH_NEXT_UNITS(epoch) (((epoch) | 0xffffffffULL) + 1)
 
 #define MARKER_EXIT_BLOCK   0xffffaa55
 #define MARKER_DOUBLE_EXIT  0xffffaa56
@@ -663,6 +688,7 @@ void EMIT_LoadFromEffectiveAddress(struct TranslatorContext *ctx, uint8_t size, 
 void EMIT_StoreToEffectiveAddress(struct TranslatorContext *ctx, uint8_t size, uint8_t *arm_reg, uint8_t ea, uint8_t *ext_words, int sign_extend);
 void EMIT_Exception(struct TranslatorContext *ctx, uint16_t exception, uint8_t format, ...);
 bool EMIT_LocalExit(struct TranslatorContext *ctx, uint32_t insn_count_fixup, uint16_t *pc);
+bool EMIT_ChainedExit(struct TranslatorContext *ctx, uint32_t insn_count_fixup, uint16_t *target);
 void EMIT_JumpOnCondition(struct TranslatorContext *ctx, uint8_t m68k_condition, uint32_t distance, uint32_t *type);
 void EMIT_JumpOnFPUCondition(struct TranslatorContext *ctx, uint8_t fpu_condition, uint32_t distance, uint32_t *jump_type);
 
