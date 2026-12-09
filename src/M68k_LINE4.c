@@ -1533,8 +1533,11 @@ static uint32_t EMIT_BKPT(struct TranslatorContext *ctx, uint16_t opcode)
 {
     (void)opcode;
 
-    /* Breakpoint generates illegal exception, but also advances PC */
-    EMIT_AdvancePC(ctx, 2);
+    /*
+        With no debugger answering the breakpoint cycle, BKPT takes the illegal
+        instruction exception. That is a fault: the stacked PC is the address of
+        the BKPT itself, exactly as for ILLEGAL, so the PC is not advanced here.
+    */
     EMIT_FlushPC(ctx);
     EMIT_Exception(ctx, VECTOR_ILLEGAL_INSTRUCTION, 0);
     EMIT(ctx, INSN_TO_LE(0xffffffff));
@@ -3424,6 +3427,8 @@ void check_cacr()
             
         __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));
 
+        /* Units were removed, all remaining ones and all links between them are not valid anymore */
+        __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
         LRU_InvalidateAll();
 
         if (keep != NULL)

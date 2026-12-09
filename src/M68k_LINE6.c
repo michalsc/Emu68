@@ -143,6 +143,7 @@ uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
     branch_offset += local_pc_off;
     branch_target += branch_offset - local_pc_off;
 
+
 #if EMU68_DEF_BRANCH_AUTO
     /* Branch backward with distance up to EMU68_DEF_BRANCH_AUTO_RANGE bytes considered as taken */
     if(
@@ -272,8 +273,8 @@ uint32_t EMIT_Bcc(struct TranslatorContext *ctx, uint16_t opcode)
         }
     }
 
-    /* Insert local exit */
-    bool inner_loop = EMIT_LocalExit(ctx, 1, other_pc);
+    /* Insert local exit: back to the start of the unit, or chained with the unit of the other direction */
+    bool inner_loop = EMIT_ChainedExit(ctx, 1, other_pc);
     uint32_t *exit_code_end = ctx->tc_CodePtr;
 
     /* Insert fixup location */

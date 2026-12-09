@@ -296,7 +296,7 @@ bool EMIT_LocalExit(struct TranslatorContext *ctx, uint32_t insn_fixup, uint16_t
     return inner_loop;
 }
 
-void EMIT_LocalExitNoLoop(struct TranslatorContext *ctx, uint32_t insn_fixup)
+static void EMIT_SyncContext(struct TranslatorContext *ctx, uint32_t insn_fixup)
 {
 #if EMU68_INSN_COUNTER
     EMIT(ctx, mov_simd_to_reg(0, CTX_INSN_COUNT));
@@ -326,8 +326,63 @@ void EMIT_LocalExitNoLoop(struct TranslatorContext *ctx, uint32_t insn_fixup)
             mov_reg_to_simd(REG_FPIAR, 0)
         );
     }
+}
+
+void EMIT_LocalExitNoLoop(struct TranslatorContext *ctx, uint32_t insn_fixup)
+{
+    EMIT_SyncContext(ctx, insn_fixup);
 
     EMIT(ctx, bx_lr());
+}
+
+/*
+    Leave the unit with the m68k context in sync and PC set to target, an address known at
+    the translation time. Instead of going back to the main loop, the code branches directly
+    to the unit linked in the chain slot. This is done only if the link was made in current
+    epoch, no interrupt is pending and the break of JIT loop was not requested (x12
+    cleared). Otherwise the code returns to the main loop with address of the slot in x12,
+    so that the main loop can link the slot with the unit it executes next.
+*/
+static void EMIT_ChainJump(struct TranslatorContext *ctx, uint16_t *target)
+{
+    EMIT(ctx,
+        cbz_64(12, 11),
+        ldr64_pcrel(0, 11),
+        ldr64_pcrel(1, 12),
+        mov_simd_to_reg(2, CTX_POINTER),
+        ldr64_offset(2, 3, __builtin_offsetof(struct M68KState, JIT_EPOCH)),
+        ldr64_offset(2, 2, __builtin_offsetof(struct M68KState, INT64)),
+        cmp64_reg(1, 3, LSL, 0),
+        ccmp64_reg(2, 31, 0, A64_CC_EQ),
+        b_cc(A64_CC_NE, 2),
+        br(0),
+        adr(12, 8),
+        bx_lr()
+    );
+
+    struct ChainSlot *slot = (struct ChainSlot *)ctx->tc_CodePtr;
+
+    EMIT(ctx, 0, 0, 0, 0, 0);
+
+    slot->cs_ARMEntry = 0;
+    slot->cs_Epoch = CHAIN_EPOCH_NONE;
+    slot->cs_M68kAddress = (uint32_t)(uintptr_t)target;
+}
+
+/*
+    Exit of the direction of a conditional branch which the translator does not follow. If it
+    leads to the start of this unit, it loops inside the unit as EMIT_LocalExit does and needs
+    no chain slot. Returns true in that case, the caller passes it on with the exit block.
+*/
+bool EMIT_ChainedExit(struct TranslatorContext *ctx, uint32_t insn_fixup, uint16_t *target)
+{
+    if (ctx->tc_OrigM68kCodePtr == target)
+        return EMIT_LocalExit(ctx, insn_fixup, target);
+
+    EMIT_SyncContext(ctx, insn_fixup);
+    EMIT_ChainJump(ctx, target);
+
+    return false;
 }
 
 uint16_t * m68k_entry_point;
@@ -653,7 +708,11 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
         EMIT(&ctx, cbz_64(tmp2, ctx.tc_CodeStart - tmpptr));
     }
     
-    EMIT(&ctx, bx_lr());
+    /* If translation has not stopped at a jump to unknown location, the unit ends at known address */
+    if (break_loop || inner_loop)
+        EMIT(&ctx, bx_lr());
+    else
+        EMIT_ChainJump(&ctx, ctx.tc_M68kCodePtr);
     
     uint32_t *_tmpptr = ctx.tc_CodePtr;
     RA_FreeARMRegister(&ctx, tmp2);
@@ -865,8 +924,7 @@ struct M68KTranslationUnit *M68K_VerifyUnit(struct M68KTranslationUnit *unit)
         /* Quick path - ROM is always valid as long as we don't use any fancy remapping, at least on Amiga */
         if (unit->mt_M68kAddress >= 0xf80000 && unit->mt_M68kAddress < 0x1000000) {
             /* Update EPOCH of the unit */
-            extern uint32_t EPOCH;
-            unit->mt_Epoch = EPOCH;
+            unit->mt_Epoch = JIT_EPOCH_UNITS(__m68k_state->JIT_EPOCH);
 
             /* Move the unit to the beginning of LRU list */
             REMOVE(&unit->mt_LRUNode);
@@ -911,8 +969,7 @@ struct M68KTranslationUnit *M68K_VerifyUnit(struct M68KTranslationUnit *unit)
         else
         {
             /* Update EPOCH of the unit */
-            extern uint32_t EPOCH;
-            unit->mt_Epoch = EPOCH;
+            unit->mt_Epoch = JIT_EPOCH_UNITS(__m68k_state->JIT_EPOCH);
 
             /* Move the unit to the beginning of LRU list */
             REMOVE(&unit->mt_LRUNode);
@@ -1024,6 +1081,9 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
                 __m68k_state->JIT_UNIT_COUNT--;
             }
             __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+
+            // Break the links to removed units
+            __m68k_state->JIT_EPOCH++;
             
             __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));
         }
@@ -1063,8 +1123,7 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
     //m68k_low = (uint16_t *)(((uintptr_t)m68k_low) & ~7);
     //m68k_high = (uint16_t *)(((uintptr_t)m68k_high + 7) & ~7);
 
-    extern uint32_t EPOCH;
-    unit->mt_Epoch = EPOCH;
+    unit->mt_Epoch = JIT_EPOCH_UNITS(__m68k_state->JIT_EPOCH);
     unit->mt_M68kInsnCnt = insn_count;
     unit->mt_ARMInsnCnt = arm_insn_count;
     unit->mt_UseCount = 0;
@@ -1137,7 +1196,9 @@ void M68K_InitializeCache()
     kprintf("[ICache] Setting up ICache\n");
 
 //    temporary_arm_code = tlsf_malloc(jit_tlsf, (JCCB_INSN_DEPTH_MASK + 1) * 16 * 64);
-    __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+    /* M68K_StartEmu() calls this before it sets __m68k_state (and sets JIT_CACHE_FREE itself right after) */
+    if (__m68k_state)
+        __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
 //    kprintf("[ICache] Temporary code at %p\n", temporary_arm_code);
     local_state = tlsf_malloc(tlsf, sizeof(struct M68KLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
     kprintf("[ICache] ICache array at %p\n", ICache);

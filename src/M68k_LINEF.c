@@ -1854,7 +1854,8 @@ void __clear_cache(void *begin, void *end);
 
 #define MAX_EPILOGUE_LENGTH 256
 uint32_t icache_epilogue[MAX_EPILOGUE_LENGTH];
-uint32_t EPOCH;
+
+extern struct M68KState *__m68k_state;
 
 void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t *arm_pc)
 {
@@ -1894,7 +1895,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
 
     LRU_InvalidateAll();
 
-    EPOCH++;
+    __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
 
 #if 0
     /* Get the scope */
@@ -2173,9 +2174,16 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             EMIT_GetFPUFlags(ctx, fpsr);
         }
     }
-    /* FNOP as well as FBF.W to *any* target */
-    else if (opcode == 0xf280)
+    /*
+        FNOP as well as FBF/FBSF (.W and .L) to *any* target. These never branch.
+        They must not reach the FBcc code below: there F maps to A64_CC_NV, and
+        on AArch64 a b.nv is taken unconditionally.
+    */
+    else if ((opcode & 0xffaf) == 0xf280)
     {
+        if (opcode & 0x0040)    /* 32-bit displacement */
+            ext_count++;
+
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
         ctx->tc_M68kCodePtr += ext_count;
         EMIT_FlushPC(ctx);
