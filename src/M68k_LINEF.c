@@ -2514,8 +2514,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 EMIT(ctx, add_reg(REG_PC, REG_PC, 0, LSL, 0));
             }
         }
-        /* Insert local exit */
-        bool inner_loop = EMIT_LocalExit(ctx, 1, other_pc);
+        /* Insert local exit: back to the start of the unit, or chained with the unit of the other direction */
+        bool inner_loop = EMIT_ChainedExit(ctx, 1, other_pc);
         uint32_t *exit_code_end = ctx->tc_CodePtr;
 
         /* Insert fixup location */
@@ -2708,8 +2708,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 
             EMIT(ctx, add_immed(REG_PC, REG_PC, true_pc_addend));
 
-            /* Insert local exit */
-            bool inner_loop = EMIT_LocalExit(ctx, 1, other_pc);
+            /* Insert local exit: back to the start of the unit, or chained with the unit of the code following the loop */
+            bool inner_loop = EMIT_ChainedExit(ctx, 1, other_pc);
             uint32_t *exit_code_end = ctx->tc_CodePtr;
 
             /* Insert fixup location - if branch_1 is not NULL, insert double exit, otherwise single one */
