@@ -369,6 +369,9 @@ spinlock_t PPCStart;
 
 extern "C" void InitPPC()
 {
+    /* Init spinlock as busy */
+    PPCStart.lock = 1;
+
     kprintf("[PPC] InitPPC()\n");
 
     kprintf("[PPC] Setting up LRU\n");
@@ -397,9 +400,6 @@ uint32_t ppc_boot_addr;
 extern "C" void StartupPPC()
 {
     static struct Emu68::PPC::PPCState ppc;
-
-    /* Init spinlock as busy */
-    PPCStart.lock = 1;
 
     /* Init PPCState */
     bzero(&ppc, sizeof(ppc));
