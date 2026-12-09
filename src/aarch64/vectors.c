@@ -342,6 +342,54 @@ enum
     INTREQR = 0xDFF01E,
 };
 
+static inline uint64_t read_cntfrq(void)
+{
+    uint64_t v;
+    asm volatile("mrs %0, CNTFRQ_EL0" : "=r"(v));
+    return v & 0xffffffffULL;   /* only the low 32 bits are defined */
+}
+
+static inline uint64_t read_cntvct(void)
+{
+    uint64_t v;
+    asm volatile("isb; mrs %0, CNTVCT_EL0" : "=r"(v) :: "memory");
+    return v;
+}
+
+struct timestamp {
+    uint32_t sec;
+    uint32_t usec;
+};
+
+static inline void get_timestamp(struct timestamp *ts)
+{
+    uint64_t freq = read_cntfrq();
+    uint64_t cnt  = read_cntvct();
+
+    uint64_t sec = cnt / freq;
+    uint64_t rem = cnt - sec * freq;            /* rem < freq < 2^32 */
+
+    ts->sec  = (uint32_t)sec;
+    ts->usec = (uint32_t)((rem * 1000000ULL) / freq);   /* < 2^52, no overflow */
+}
+
+static inline uint64_t read_mpidr(void)
+{
+    uint64_t v;
+    asm volatile("mrs %0, MPIDR_EL1" : "=r"(v));
+    return v;
+}
+
+static inline uint32_t get_core_id(void)
+{
+    uint64_t mpidr = read_mpidr();
+
+    if (mpidr & (1ULL << 24))               /* MT=1: Aff0 is the thread, the core is in Aff1 */
+        return (mpidr >> 8) & 0xff;
+    else                                    /* MT=0: the core is in Aff0 */
+        return mpidr & 0xff;
+}
+
 int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
 {
     D(kprintf("[JIT:SYS] SYSWriteValToAddr(0x%x, %d, %p)\n", value, size, far));
@@ -401,7 +449,9 @@ int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
 
     if (far == globals.putmsg_port_addr) {
         if (size == 4) {
-            kprintf("%s", (const char *)value);
+            struct timestamp ts;
+            get_timestamp(&ts);
+            kprintf("[%d:%04d.%06d] %s", get_core_id(), ts.sec, ts.usec, (const char *)value);
             return 1;
         }
         else if (size == 1) {
