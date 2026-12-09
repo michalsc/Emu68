@@ -1854,7 +1854,8 @@ void __clear_cache(void *begin, void *end);
 
 #define MAX_EPILOGUE_LENGTH 256
 uint32_t icache_epilogue[MAX_EPILOGUE_LENGTH];
-uint32_t EPOCH;
+
+extern struct M68KState *__m68k_state;
 
 void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t *arm_pc)
 {
@@ -1894,7 +1895,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
 
     LRU_InvalidateAll();
 
-    EPOCH++;
+    __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
 
 #if 0
     /* Get the scope */

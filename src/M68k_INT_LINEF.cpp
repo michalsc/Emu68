@@ -26,7 +26,7 @@ extern "C" {
 uint64_t Load96bit(uintptr_t __ignore, uintptr_t base);
 uint64_t Store96bit(uint64_t value, uintptr_t base);
 void invalidate_entire_dcache(void);
-extern uint32_t EPOCH;
+extern struct M68KState *__m68k_state;
 
 typedef union 
 {
@@ -1106,7 +1106,7 @@ void CINV(uint32_t opcode)
             if (insn_cache) {
                 cache_invalidate_all(ICACHE);
                 LRU_InvalidateAll();
-                EPOCH++;
+                __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
             }
         }
     } else {
@@ -1156,7 +1156,7 @@ void CPUSH(uint32_t opcode)
             if (insn_cache) {
                 cache_invalidate_all(ICACHE);
                 LRU_InvalidateAll();
-                EPOCH++;
+                __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
             }
         }
     } else {
