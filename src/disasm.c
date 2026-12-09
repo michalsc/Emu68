@@ -54,7 +54,8 @@ void my_putc(void *data, const char c)
         p->buffer[p->written+1] = 0;
     }
 
-    p->written++;
+    if (c != 0)
+        p->written++;
 }
 
 int my_vsnprintf(char *str, size_t size, const char *format, va_list ap)

@@ -221,10 +221,10 @@ static void int_ftoa(char *buf, double value)
 void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
 {
     char tmpbuf[32];
+    char c;
 
-    while(*format)
+    do
     {
-        char c;
         char alternate_form = 0;
         int size_mod = 0;
         int length_mod = 0;
@@ -506,7 +506,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     break;
             }
         }
-    }
+    } while(c != 0);
 }
 
 void kprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, ...)

@@ -1229,8 +1229,10 @@ void putByte(void *io_base, char chr);
 static void __putc(void *data, char c)
 {
     (void)data;
-    putByte(data, c);
-    put_char(c);
+    if (c != 0) {
+        putByte(data, c);
+        put_char(c);
+    }
 }
 
 static uint32_t _seed;

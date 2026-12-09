@@ -2299,7 +2299,9 @@ void put_char(uint8_t c);
 static void __putc(void *data, char c)
 {
     (void)data;
-    put_char(c);
+    if (c != 0) {
+        put_char(c);
+    }
 }
 
 static uint32_t _seed;

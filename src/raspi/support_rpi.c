@@ -63,6 +63,9 @@ void putByte(void *io_base, char chr)
 {
     (void)io_base;
 
+    if (chr == 0)
+        return;
+
     if (redirect)
     {
         if (chr == '\n')
@@ -112,6 +115,9 @@ static inline void waitSerOUT(void *io_base)
 
 static inline void putByte(void *io_base, char chr)
 {
+    if (chr == 0)
+        return;
+
     if (serial_up)
     {
         waitSerOUT(io_base);
