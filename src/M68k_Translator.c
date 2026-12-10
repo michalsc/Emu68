@@ -1027,10 +1027,12 @@ struct M68KTranslationUnit *M68K_VerifyUnitCRC32(struct M68KTranslationUnit *uni
 struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
 {
     const uint8_t icnt = ((__m68k_state->JIT_CONTROL >> JCCB_INSN_DEPTH) & JCCB_INSN_DEPTH_MASK) - 1;
-    const uint32_t initial_alloc = sizeof(struct M68KTranslationUnit) + ((uint32_t)icnt + 1) * 256;
     struct M68KTranslationUnit *unit = NULL;
     uintptr_t hash = (uintptr_t)m68kcodeptr;
     uint16_t *orig_m68kcodeptr = m68kcodeptr;
+
+    /* Big overkill but anyway, round up the initial allocation size to 4K page size */
+    const uint32_t initial_alloc = (4095 + sizeof(struct M68KTranslationUnit) + ((uint32_t)icnt + 1) * 256) & ~4095;
 
     int debug = 0;
 
