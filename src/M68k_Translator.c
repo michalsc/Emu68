@@ -1100,8 +1100,8 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
         while(1) asm volatile("wfi");
     }
 
-    /* Trim the unit to calculated unit length */
-    unit = tlsf_realloc(jit_tlsf, unit, unit_length);
+    /* Trim the unit to calculated unit length, make sure alignment is preserved (should be, the block only shrinks!) */
+    unit = tlsf_realloc_aligned(jit_tlsf, unit, unit_length, 64);
 
     /* Set-up entry point */
     unit->mt_ARMEntryPoint = &unit->mt_ARMCode[0];
