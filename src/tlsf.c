@@ -131,12 +131,12 @@ static inline __attribute__((always_inline)) int MS(uintptr_t i)
 
 static inline __attribute__((always_inline)) void SET_BIT(int nr, uint32_t *ptr)
 {
-    ptr[nr >> 5] |= (1 << (nr & 31));
+    ptr[nr >> 5] |= (1u << (nr & 31));
 }
 
 static inline __attribute__((always_inline)) void CLR_BIT(int nr, uint32_t *ptr)
 {
-    ptr[nr >> 5] &= ~(1 << (nr & 31));
+    ptr[nr >> 5] &= ~(1u << (nr & 31));
 }
 
 static inline __attribute__((always_inline)) void MAPPING_INSERT(uintptr_t r, int *fl, int *sl)
@@ -477,6 +477,19 @@ static inline __attribute__((always_inline)) bhdr_t* MERGE_NEXT(tlsf_t *tlsf, bh
     return block;
 }
 
+/*
+ * Clamp requested alignment to [SIZE_ALIGN, MAX_ALIGNMENT] and round it up
+ * to the nearest power of two. tlsf_malloc_aligned and tlsf_realloc_aligned
+ * must agree on this, otherwise realloc would consider blocks misaligned.
+ */
+static inline __attribute__((always_inline)) uintptr_t NORMALIZE_ALIGN(uintptr_t align)
+{
+    if (align < SIZE_ALIGN) align = SIZE_ALIGN;
+    if (align > MAX_ALIGNMENT) align = MAX_ALIGNMENT;
+    if (align & (align - 1)) align = (uintptr_t)2 << MS(align);
+    return align;
+}
+
 void * tlsf_malloc_aligned(void *t, uintptr_t size, uintptr_t align)
 {
     tlsf_t* tlsf = t;
@@ -487,11 +500,7 @@ void * tlsf_malloc_aligned(void *t, uintptr_t size, uintptr_t align)
     
     if (unlikely(!tlsf || !size)) return NULL;
 
-    if (align < SIZE_ALIGN) align = SIZE_ALIGN;
-    if (align > MAX_ALIGNMENT) align = MAX_ALIGNMENT;
-
-    /* Adjust align to the top nearest power of two */
-    align = 1 << MS(align);
+    align = NORMALIZE_ALIGN(align);
 
     /* Prevent overflow in size + align */
     if (unlikely(size > (uintptr_t)-1 - align))
@@ -636,11 +645,16 @@ uintptr_t tlsf_get_total_size(void *t)
     return tlsf->total_size;
 }
 
-void *tlsf_realloc(void *t, void *ptr, uintptr_t new_size)
+/*
+ * Common realloc implementation. align must already be normalised
+ * (power of two, SIZE_ALIGN <= align <= MAX_ALIGNMENT). With align == SIZE_ALIGN
+ * this behaves like a plain realloc, since every block is SIZE_ALIGN aligned.
+ */
+static void *tlsf_intern_realloc(tlsf_t *tlsf, void *ptr, uintptr_t new_size, uintptr_t align)
 {
-    tlsf_t *tlsf = t;
     bhdr_t *b;
     bhdr_t *bnext;
+    uintptr_t old_size;
     int fl;
     int sl;
 
@@ -650,7 +664,8 @@ void *tlsf_realloc(void *t, void *ptr, uintptr_t new_size)
 
     /* NULL pointer? just allocate the memory */
     if (unlikely(!ptr))
-        return tlsf_malloc(tlsf, new_size);
+        return (align > SIZE_ALIGN) ? tlsf_malloc_aligned(tlsf, new_size, align)
+                                    : tlsf_malloc(tlsf, new_size);
 
     /* size = 0? free memory */
     if (unlikely(!new_size))
@@ -658,6 +673,10 @@ void *tlsf_realloc(void *t, void *ptr, uintptr_t new_size)
         tlsf_free(tlsf, ptr);
         return NULL;
     }
+
+    /* Prevent ROUNDUP from wrapping around to 0 */
+    if (unlikely(new_size > (uintptr_t)-1 - SIZE_ALIGN))
+        return NULL;
 
     new_size = ROUNDUP(new_size);
 
@@ -667,105 +686,121 @@ void *tlsf_realloc(void *t, void *ptr, uintptr_t new_size)
         spinlock_acquire(&tlsf->lock);
     }
 
-    // If new size matches current size, just return same pointer
-    if (unlikely(new_size == GET_SIZE(b))) {
-        if (tlsf->flags & TLSF_MULTITHREADING) {
-            spinlock_release(&tlsf->lock);
-        }
-        return ptr;
-    }
+    old_size = GET_SIZE(b);
 
-    bnext = GET_NEXT_BHDR(b, GET_SIZE(b));
-
-    /* Shrink: only if we can create a valid free block */
-    if (new_size <= GET_SIZE(b) - ROUNDUP(sizeof(hdr_t)))
+    /*
+     * Resizing in place keeps the address, so it is only an option if the
+     * block already satisfies the requested alignment. Otherwise move it.
+     */
+    if (likely(((uintptr_t)ptr & (align - 1)) == 0))
     {
-        /* New header starts right after the current block b */
-        bhdr_t* b1 = GET_NEXT_BHDR(b, new_size);
-
-        /* Update pointer and size */
-        b1->header.prev = b;
-        SET_SIZE_AND_FLAGS(b1, GET_SIZE(b) - new_size - ROUNDUP(sizeof(hdr_t)), THIS_FREE | PREV_BUSY);
-
-        /* Current block gets smaller */
-        SET_SIZE(b, new_size);
-
-        /* Try to merge with next block */
-        b1 = MERGE_NEXT(tlsf, b1);
-
-        /* Tell next block that previous one is free. Also update the prev link in case it changed */
-        bnext = GET_NEXT_BHDR(b1, GET_SIZE(b1));
-        SET_FREE_PREV_BLOCK(bnext);
-        bnext->header.prev = b1;
-
-        /* Insert free block into the proper list */
-        INSERT_FREE_BLOCK(tlsf, b1);
-
-        if (tlsf->flags & TLSF_MULTITHREADING) {
-            spinlock_release(&tlsf->lock);
+        // If new size matches current size, just return same pointer
+        if (unlikely(new_size == old_size)) {
+            if (tlsf->flags & TLSF_MULTITHREADING) {
+                spinlock_release(&tlsf->lock);
+            }
+            return ptr;
         }
 
-        return ptr;
-    }
-    /* Grow: try to absorb next block if free and large enough */
-    else if (FREE_BLOCK(bnext) && new_size <= GET_SIZE(b) + GET_SIZE(bnext) + ROUNDUP(sizeof(hdr_t)))
-    {
-        uintptr_t total_size = GET_SIZE(b) + GET_SIZE(bnext) + ROUNDUP(sizeof(hdr_t));
-        uintptr_t rest_size = total_size - new_size;
+        bnext = GET_NEXT_BHDR(b, GET_SIZE(b));
 
-        MAPPING_INSERT(GET_SIZE(bnext), &fl, &sl);
-
-        REMOVE_HEADER(tlsf, bnext, fl, sl);
-
-        if (rest_size >= ROUNDUP(sizeof(hdr_t)))
+        /* Shrink: only if we can create a valid free block */
+        if (new_size <= GET_SIZE(b) - ROUNDUP(sizeof(hdr_t)))
         {
-            /* Split: allocated block + new free block */
+            /* New header starts right after the current block b */
+            bhdr_t* b1 = GET_NEXT_BHDR(b, new_size);
+
+            /* Update pointer and size */
+            b1->header.prev = b;
+            SET_SIZE_AND_FLAGS(b1, GET_SIZE(b) - new_size - ROUNDUP(sizeof(hdr_t)), THIS_FREE | PREV_BUSY);
+
+            /* Current block gets smaller */
             SET_SIZE(b, new_size);
 
-            bhdr_t *b1 = GET_NEXT_BHDR(b, new_size);
-            b1->header.prev = b;
-            SET_SIZE_AND_FLAGS(b1, rest_size - ROUNDUP(sizeof(hdr_t)), THIS_FREE | PREV_BUSY);
+            /* Try to merge with next block */
+            b1 = MERGE_NEXT(tlsf, b1);
 
+            /* Tell next block that previous one is free. Also update the prev link in case it changed */
             bnext = GET_NEXT_BHDR(b1, GET_SIZE(b1));
-            bnext->header.prev = b1;
             SET_FREE_PREV_BLOCK(bnext);
+            bnext->header.prev = b1;
 
+            /* Insert free block into the proper list */
             INSERT_FREE_BLOCK(tlsf, b1);
+
+            if (tlsf->flags & TLSF_MULTITHREADING) {
+                spinlock_release(&tlsf->lock);
+            }
+
+            return ptr;
         }
-        else
+        /* Grow: try to absorb next block if free and large enough */
+        else if (FREE_BLOCK(bnext) && new_size <= GET_SIZE(b) + GET_SIZE(bnext) + ROUNDUP(sizeof(hdr_t)))
         {
-            /* Keep all space in allocated block */
-            SET_SIZE(b, total_size);
+            uintptr_t total_size = GET_SIZE(b) + GET_SIZE(bnext) + ROUNDUP(sizeof(hdr_t));
+            uintptr_t rest_size = total_size - new_size;
 
-            bnext = GET_NEXT_BHDR(b, GET_SIZE(b));
-            bnext->header.prev = b;
-            SET_BUSY_PREV_BLOCK(bnext);
+            MAPPING_INSERT(GET_SIZE(bnext), &fl, &sl);
+
+            REMOVE_HEADER(tlsf, bnext, fl, sl);
+
+            if (rest_size >= ROUNDUP(sizeof(hdr_t)))
+            {
+                /* Split: allocated block + new free block */
+                SET_SIZE(b, new_size);
+
+                bhdr_t *b1 = GET_NEXT_BHDR(b, new_size);
+                b1->header.prev = b;
+                SET_SIZE_AND_FLAGS(b1, rest_size - ROUNDUP(sizeof(hdr_t)), THIS_FREE | PREV_BUSY);
+
+                bnext = GET_NEXT_BHDR(b1, GET_SIZE(b1));
+                bnext->header.prev = b1;
+                SET_FREE_PREV_BLOCK(bnext);
+
+                INSERT_FREE_BLOCK(tlsf, b1);
+            }
+            else
+            {
+                /* Keep all space in allocated block */
+                SET_SIZE(b, total_size);
+
+                bnext = GET_NEXT_BHDR(b, GET_SIZE(b));
+                bnext->header.prev = b;
+                SET_BUSY_PREV_BLOCK(bnext);
+            }
+
+            if (tlsf->flags & TLSF_MULTITHREADING) {
+                spinlock_release(&tlsf->lock);
+            }
+
+            return ptr;
         }
-
-        if (tlsf->flags & TLSF_MULTITHREADING) {
-            spinlock_release(&tlsf->lock);
-        }
-
-        return ptr;
     }
-    /* Can't grow in place: allocate new block */
-    else
-    {
-        uintptr_t old_size = GET_SIZE(b);
-        
-        if (tlsf->flags & TLSF_MULTITHREADING) {
-            spinlock_release(&tlsf->lock);
-        }
 
-        void * p = tlsf_malloc(tlsf, new_size);
-        if (!p)
-            return NULL;
-        
-        uintptr_t copy_size = old_size < new_size ? old_size : new_size;
-        memcpy(p, ptr, copy_size);
-        tlsf_free(tlsf, ptr);
-        return p;
+    /* Can't resize in place (or block misaligned): allocate new block */
+    if (tlsf->flags & TLSF_MULTITHREADING) {
+        spinlock_release(&tlsf->lock);
     }
+
+    void *p = (align > SIZE_ALIGN) ? tlsf_malloc_aligned(tlsf, new_size, align)
+                                   : tlsf_malloc(tlsf, new_size);
+    if (!p)
+        return NULL;
+
+    uintptr_t copy_size = old_size < new_size ? old_size : new_size;
+    memcpy(p, ptr, copy_size);
+    tlsf_free(tlsf, ptr);
+    return p;
+}
+
+void *tlsf_realloc(void *t, void *ptr, uintptr_t new_size)
+{
+    return tlsf_intern_realloc(t, ptr, new_size, SIZE_ALIGN);
+}
+
+void *tlsf_realloc_aligned(void *t, void *ptr, uintptr_t new_size, uintptr_t align)
+{
+    return tlsf_intern_realloc(t, ptr, new_size, NORMALIZE_ALIGN(align));
 }
 
 /* Allocation of headers in memory:
