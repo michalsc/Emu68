@@ -1091,7 +1091,10 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
         }
     } while(unit == NULL);
 
-    uintptr_t line_length = M68K_Translate(m68kcodeptr, &unit->mt_ARMCode[0], &unit->mt_ARMCode[((uint32_t)icnt + 1) * 64]);
+    /* The translator may use the whole initial allocation, not only 64 ARM instructions per m68k instruction:
+       with a small ICNT the fixed part of the unit (prologue, exits, chain slots) does not fit in that */
+    uint32_t *arm_end = (uint32_t *)((uintptr_t)unit + initial_alloc);
+    uintptr_t line_length = M68K_Translate(m68kcodeptr, &unit->mt_ARMCode[0], arm_end);
     uintptr_t arm_insn_count = line_length/4 - 1;
 
     uintptr_t unit_length = (line_length + 63 + sizeof(struct M68KTranslationUnit)) & ~63;
