@@ -1092,8 +1092,8 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
     } while(unit == NULL);
 
     /* Calculate start and end addresses for ARM code, based on the allocated block size */
-    const uint32_t* arm_code_start = &unit->mt_ARMCode[0];
-    const uint32_t* arm_code_end = (uint32_t*)((uintptr_t)unit + initial_alloc);
+    uint32_t* arm_code_start = &unit->mt_ARMCode[0];
+    uint32_t* arm_code_end = (uint32_t*)((uintptr_t)unit + initial_alloc);
     uintptr_t line_length = M68K_Translate(m68kcodeptr, arm_code_start, arm_code_end);
     uintptr_t arm_insn_count = line_length/4 - 1;
 
