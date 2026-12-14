@@ -200,6 +200,7 @@ __constexpr uint32_t dc_civac(uint8_t rt) { ASSERT_REG(rt); return sys(rt, 3, 7,
 __constexpr uint32_t dc_cvac(uint8_t rt) { ASSERT_REG(rt); return sys(rt, 3, 7, 10, 1); }
 __constexpr uint32_t dc_zva(uint8_t rt) { ASSERT_REG(rt); return sys(rt, 3, 7, 4, 1); }
 __constexpr uint32_t dsb_sy() { return I32(0xd5033f9f); }
+__constexpr uint32_t dsb_ishst() { return I32(0xd5033a9f); }
 __constexpr uint32_t isb() { return I32(0xd5033fdf); }
 __constexpr uint32_t dmb_ish() { return I32(0xd5033bbf); }
 __constexpr uint32_t dmb_sy() { return I32(0xd5033fbf); }
