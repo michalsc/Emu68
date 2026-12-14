@@ -263,6 +263,15 @@ void PPCMainLoop()
             if (vector == 0x500) ctx->INT.EXT = 0;
 
             if (vector) {
+                /*
+                    An interrupt may lead to a task switch in the PPC kernel. Drop any
+                    open lwarx reservation, otherwise a stwcx. of the next task can
+                    succeed against the interrupted task's reservation. The PowerPC
+                    architecture allows a reservation to be lost at any time; an
+                    interrupted lwarx/stwcx. loop simply retries.
+                */
+                __asm__ volatile("clrex" ::: "memory");
+
                 /* 
                     When entering interrupt or exception:
                     - remember PC and MSR in SRR0 and SRR1
