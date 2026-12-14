@@ -16,7 +16,6 @@ extern "C" {
 
 #include <stdint.h>
 #include <stddef.h>
-#include "mmu.h"
 
 /* Execute barriers on the host. The JIT encoders below return instructions. */
 static inline void dsb(void) {
@@ -79,18 +78,6 @@ static inline void dmb(void) {
 #define ARM_CC_LE 0x0d /* Z == 1 || N != V */
 #define ARM_CC_AL 0x0e /* Always */
 #define ARM_CC_NV 0x0f /* Always */
-
-#define MMU_DIR         0x003
-#define MMU_PAGE        0x001
-
-#define ATTR_DEVICE_nGnRnE  0x00
-#define ATTR_DEVICE_nGnRE   0x04
-#define ATTR_NOCACHE        0x44
-#define ATTR_CACHED         0xff
-#define ATTR_WRTHROUGH      0xbb
-
-/* Keep MMU_ATTR_ENTRIES in sync with the attribute indices in mmu.h. */
-#define MMU_ATTR_ENTRIES ((ATTR_CACHED << 8) | (ATTR_DEVICE_nGnRE) | (ATTR_NOCACHE << 16) | (ATTR_WRTHROUGH << 24))
 
 #define SP      31  /* 31 encodes SP base, or */
 #define ZR      31  /* Zero register, depending on usage */
