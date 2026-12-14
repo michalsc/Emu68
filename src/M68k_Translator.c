@@ -405,7 +405,7 @@ static void EMIT_ChainJump(struct TranslatorContext *ctx, uint16_t *target)
         bx_lr()
     );
 
-    struct ChainSlot *slot = (struct ChainSlot *)ctx->tc_CodePtr;
+    HostChainSlot *slot = (HostChainSlot *)ctx->tc_CodePtr;
 
     EMIT(ctx, 0, 0, 0, 0, 0);
 
@@ -595,7 +595,7 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
             ctx->tc_CodePtr -= insn_count;
 
             for (unsigned i=0; i < insn_count; i++) {
-                eb->eb_ARMCode[i] = ctx->tc_CodePtr[i];
+                eb->eb_HostCode[i] = ctx->tc_CodePtr[i];
             }
 
             ADDTAIL(&exitList, &eb->eb_Node);
@@ -628,7 +628,7 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
 
             for (unsigned i = 0; i < insn_count; i++)
             {
-                eb->eb_ARMCode[i] = ctx->tc_CodePtr[i];
+                eb->eb_HostCode[i] = ctx->tc_CodePtr[i];
             }
 
             ADDTAIL(&exitList, &eb->eb_Node);
@@ -795,7 +795,7 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
 
             for (unsigned i = 0; i < eb2->eb_InstructionCount; i++)
             {
-                EMIT(ctx, eb2->eb_ARMCode[i]);
+                EMIT(ctx, eb2->eb_HostCode[i]);
             }
 
             if (eb2->eb_LoopFixup) {
@@ -848,7 +848,7 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
             
             for (unsigned i = 0; i < eb->eb_InstructionCount; i++)
             {
-                EMIT(ctx, eb->eb_ARMCode[i]);
+                EMIT(ctx, eb->eb_HostCode[i]);
             }
 
             if (eb->eb_LoopFixup) {

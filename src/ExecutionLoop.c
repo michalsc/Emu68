@@ -180,13 +180,13 @@ static_assert((EMU68_LRU_WAY_COUNT * sizeof(struct Entry)) % 64 == 0,
     Get the chain slot from the value left in x12 by a chained exit. Only slots of code
     residing in the JIT cache can be linked.
 */
-static inline struct ChainSlot *GetChainSlot(uintptr_t addr)
+static inline HostChainSlot *GetChainSlot(uintptr_t addr)
 {
     const uintptr_t exec_bit = 0x0000001000000000ULL;
     const uintptr_t offset = addr - ((uintptr_t)globals.m68k_jit_virt_base | exec_bit);
 
     if (offset < __m68k_state->JIT_CACHE_TOTAL)
-        return (struct ChainSlot *)(addr & ~exec_bit);
+        return (HostChainSlot *)(addr & ~exec_bit);
 
     return NULL;
 }
@@ -701,7 +701,7 @@ void JITLoop()
     struct M68KState *ctx = getCTX();
     struct List *cache = ICache;
     struct LRU* lru = &LRU;
-    struct ChainSlot *slot = NULL;
+    HostChainSlot *slot = NULL;
     uint64_t slot_epoch = 0;
 
     while(1)

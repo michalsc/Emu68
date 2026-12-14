@@ -25,49 +25,11 @@
 extern "C" {
 #endif
 
-struct ExitBlock
-{
-    struct Node eb_Node;
-    uint32_t    eb_Type;
-    uint32_t    eb_InstructionCount;
-    uint32_t    eb_LoopFixup;
-    uint32_t    eb_FixupType;
-    uint32_t *  eb_FixupLocation;
-    uint32_t    eb_ARMCode[];
-};
-
-struct DoubleExitBlock
-{
-    struct Node eb_Node;
-    uint32_t    eb_Type;
-    uint32_t    eb_InstructionCount;
-    uint32_t    eb_LoopFixup;
-    uint32_t    eb_Fixup1Type;
-    uint32_t *  eb_Fixup1Location;
-    uint32_t    eb_Fixup2Type;
-    uint32_t *  eb_Fixup2Location;
-    uint32_t    eb_ARMCode[];
-};
-
 #define FIXUP_BCC           0x00000bcc
 #define FIXUP_TBZ           0x00000036
 
-/*
-    Chain slot embedded in the ARM code right after a chained unit exit. It links the exit
-    with the entry point of the translation unit for cs_M68kAddress. The link is valid as
-    long as cs_Epoch is equal to JIT_EPOCH.
-*/
-struct ChainSlot
-{
-    uint64_t    cs_HostEntry;
-    uint64_t    cs_Epoch;
-    uint32_t    cs_M68kAddress;
-} __attribute__((packed, aligned(4), may_alias));
-
-#define MARKER_EXIT_BLOCK   0xffffaa55
-#define MARKER_DOUBLE_EXIT  0xffffaa56
-#define MARKER_STOP         0xffffffff
-#define MARKER_BREAK        0xfffffff1
+/* A chain slot follows the last 32-bit instruction in a chained exit. */
+typedef struct ChainSlot HostChainSlot __attribute__((aligned(4)));
 
 struct TranslatorContext {
     uint32_t *      tc_CodeStart;

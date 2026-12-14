@@ -23,17 +23,6 @@
 
 namespace Emu68::PPC {
 
-struct ExitBlock : public Emu68::Node
-{
-    uint32_t    eb_FixupCount;
-    uint32_t    eb_InstructionCount;
-    struct {
-        uint32_t    type;
-        uint32_t *  location;
-    } *         eb_Fixup;
-    uint32_t *  eb_ARMCode;
-};
-
 #define REG_PC      18
 #define REG_LR      28
 #define REG_CTR     29

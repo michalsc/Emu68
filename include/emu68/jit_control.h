@@ -44,4 +44,9 @@
 #define DCB_DISASM  2
 #define DCF_DISASM  0x00000004
 
+#define MARKER_EXIT_BLOCK   0xffffaa55
+#define MARKER_DOUBLE_EXIT  0xffffaa56
+#define MARKER_STOP         0xffffffff
+#define MARKER_BREAK        0xfffffff1
+
 #endif /* EMU68_JIT_CONTROL_H */

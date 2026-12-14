@@ -1657,7 +1657,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
 
                 eb->eb_FixupCount = fixup_count;
                 eb->eb_InstructionCount = insn_count;
-                eb->eb_ARMCode = (uint32_t *)((uintptr_t)eb + sizeof(ExitBlock));
+                eb->eb_HostCode = (uint32_t *)((uintptr_t)eb + sizeof(ExitBlock));
                 eb->eb_Fixup = (typeof(eb->eb_Fixup[0]) *)((uintptr_t)eb + sizeof(ExitBlock) + 4 * insn_count);
 
                 for (uint32_t i=0; i < fixup_count; i++) {
@@ -1671,7 +1671,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
                 local_translator.tc_CodePtr -= insn_count;
 
                 for (unsigned i=0; i < insn_count; i++) {
-                    eb->eb_ARMCode[i] = local_translator.tc_CodePtr[i];
+                    eb->eb_HostCode[i] = local_translator.tc_CodePtr[i];
                 }
 
                 exitList.addTail(eb);
@@ -1832,7 +1832,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
 
         for (unsigned i = 0; i < eb->eb_InstructionCount; i++)
         {
-            local_translator.emit(eb->eb_ARMCode[i]);
+            local_translator.emit(eb->eb_HostCode[i]);
         }
 
         for (uint32_t i=0; i < eb->eb_FixupCount; i++)

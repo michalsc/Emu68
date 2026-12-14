@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <emu68/jit_control.h>
 #include <emu68/Node>
 #include <emu68/ppc/PPCLocalState.hpp>
 
@@ -48,6 +49,17 @@ struct PPCTranslationUnit : public Emu68::Node
     struct PPCLocalState * ptu_LocalState;
 
     uint32_t            ptu_HostCode[0] __attribute__((aligned(64)));
+};
+
+struct ExitBlock : public Emu68::Node
+{
+    uint32_t    eb_FixupCount;
+    uint32_t    eb_InstructionCount;
+    struct {
+        uint32_t    type;
+        uint32_t *  location;
+    } *         eb_Fixup;
+    uint32_t *  eb_HostCode;
 };
 
 } // namespace Emu68::PPC
