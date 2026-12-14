@@ -325,6 +325,8 @@ void RTD(uint32_t)
 void NOP(uint32_t)
 {
     advancePC(2);
+    /* Same as EMIT_NOP: NOP synchronises like on a 68040 */
+    __asm__ volatile("dsb sy" ::: "memory");
     globals.trace_branch_flag = true;
 }
 
