@@ -18,7 +18,15 @@ struct SegList {
     uint8_t         h_Data[];
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 void * LoadHunkFile(void *buffer, void *base, void *virt);
 uint32_t GetHunkFileSize(void *buffer);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _HUNKLOADER_H */

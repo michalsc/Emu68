@@ -16,9 +16,13 @@ extern "C" {
 
 #include <stdint.h>
 #include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
 
+#if defined(__aarch64__)
 #include "RegLock.h"
 #include "A64.h"
+#endif
 
 #ifdef NULL
 #undef NULL
@@ -44,6 +48,7 @@ typedef struct {
 #define L64(x) (((L32(x)) << 32) | L32(((x) >> 32) & 0xffffffff))
 
 static inline uint64_t BE64(uint64_t x) { return x; }
+static inline uint128_t BE128(uint128_t x) { return x; }
 static inline uint32_t BE32(uint32_t x) { return x; }
 static inline uint16_t BE16(uint16_t x) { return x; }
 
@@ -58,6 +63,12 @@ static inline uint16_t LE16(uint16_t x) { return __builtin_bswap16(x); }
 #define L64(x) (x)
 
 static inline uint64_t BE64(uint64_t x) { return __builtin_bswap64(x); }
+static inline uint128_t BE128(uint128_t x)
+{
+    x.hi = BE64(x.hi);
+    x.lo = BE64(x.lo);
+    return x;
+}
 static inline uint32_t BE32(uint32_t x) { return __builtin_bswap32(x); }
 static inline uint16_t BE16(uint16_t x) { return __builtin_bswap16(x); }
 
@@ -66,8 +77,6 @@ static inline uint32_t LE32(uint32_t x) { return x; }
 static inline uint16_t LE16(uint16_t x) { return x; }
 
 #endif
-
-typedef unsigned long size_t;
 
 static inline uint32_t rd32le(uintptr_t iobase) {
     return LE32(*(volatile uint32_t *)(iobase));
@@ -109,6 +118,7 @@ static inline void wr8(uintptr_t iobase, uint8_t value) {
     *(volatile uint8_t *)(iobase) = value;
 }
 
+#if defined(__aarch64__)
 static inline void dsb() {
     __asm__ volatile ("dsb sy");
 }
@@ -116,6 +126,7 @@ static inline void dsb() {
 static inline void dmb() {
     __asm__ volatile ("dmb sy");
 }
+#endif
 
 typedef void (*putc_func)(void *data, char c);
 void vkprintf_pc(putc_func putc_f, void *putc_data, const char * format, va_list args);
