@@ -261,7 +261,7 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                         ldr64_offset(ctx, tmp, __builtin_offsetof(PPCState, M68K_FLAG)),
                         mov_immed_u16(tmp2, 255, 0),
                         strb_offset(tmp, tmp2, 0),
-                        dmb_ish(),
+                        dsb_ishst(),
                         sev(),
                     and_immed(tmp, reg_rs, 31, 0),
                     str_offset(ctx, tmp, __builtin_offsetof(PPCState, JIT_CONTROL2))

@@ -490,7 +490,7 @@ void MOVEC(uint32_t opcode)
                             if (dn & 0x40000000) ctx->INTF.PPC = 0;
                             if (dn & 0x80000000) {
                                 *ctx->PPC_EE_FLAG = 255;
-                                asm volatile("sev":::"memory");
+                                asm volatile("dsb ishst; sev":::"memory");
                             }                                       break;
                 default:    raiseException(VECTOR_ILLEGAL_INSTRUCTION, ExceptionFrameFormat::FORMAT_0, 0, 0);
                                                                     return;
