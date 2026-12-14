@@ -672,7 +672,7 @@ void PPCTranslatorContext::storeDirtyGPRs()
 
 void PPCTranslatorContext::putToLocalState(PPCLocalState *local_state)
 {
-    local_state->pls_ARMOffset = tc_CodePtr - tc_CodeStart;
+    local_state->pls_HostOffset = tc_CodePtr - tc_CodeStart;
     local_state->pls_PPCPtr = tc_PPCCodePtr;
     local_state->pls_PCRel = tc_pc_rel;
     for (unsigned i=0; i < sizeof(INT_REG_MAPPING); i++)

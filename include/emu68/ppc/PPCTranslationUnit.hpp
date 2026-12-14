@@ -31,7 +31,7 @@ struct PPCTranslationUnit : public Emu68::Node
         };
         uint64_t        ptu_Key;            /*     1 x 8 bytes - match key, the two above combined */
     };
-    void *              ptu_ARMEntryPoint;  /* 24: 1 x 8 bytes - entry point for generated code */
+    void *              ptu_HostEntryPoint; /* 24: 1 x 8 bytes - entry point for generated code */
 
     /* Less hot part - in case cache line is 32 bytes long, only */
     uint32_t            ptu_CRC32;          /* 32: 1 x 4 bytes - CRC32 of the whole block*/
@@ -42,12 +42,12 @@ struct PPCTranslationUnit : public Emu68::Node
 
     /* Cold part of the structure */
     uint32_t            ptu_PPCInsnCnt;
-    uint32_t            ptu_ARMInsnCnt;
+    uint32_t            ptu_HostInsnCnt;
     uint32_t            ptu_CompileTime;
     uint32_t            ptu_VerifyTime;
     struct PPCLocalState * ptu_LocalState;
 
-    uint32_t            ptu_ARMCode[0] __attribute__((aligned(64)));
+    uint32_t            ptu_HostCode[0] __attribute__((aligned(64)));
 };
 
 } // namespace Emu68::PPC

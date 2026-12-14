@@ -21,7 +21,7 @@ extern "C" {
 struct M68KLocalState
 {
     void *          mls_M68kPtr;
-    uint32_t        mls_ARMOffset;
+    uint32_t        mls_HostOffset;
     uint8_t         mls_RegMap[16];
     int32_t         mls_PCRel;
 };
@@ -37,7 +37,7 @@ struct M68KTranslationUnit
         };
         uint64_t        mt_Key;             /*     1 x 8 bytes - match key, the two above combined */
     };
-    void *              mt_ARMEntryPoint;   /* 24: 1 x 8 bytes - entry point for generated code */
+    void *              mt_HostEntryPoint;  /* 24: 1 x 8 bytes - entry point for generated code */
 
     /* Less hot part - in case cache line is 32 bytes long, only */
     struct Node         mt_LRUNode;         /* 32: 2 x 8 bytes - LRU node */
@@ -53,12 +53,12 @@ struct M68KTranslationUnit
     uint32_t        mt_EpilogueSize;
     uint32_t        mt_Conditionals;
     uint32_t        mt_M68kInsnCnt;
-    uint32_t        mt_ARMInsnCnt;
+    uint32_t        mt_HostInsnCnt;
     uint64_t        mt_UseCount;
     uint64_t        mt_FetchCount;
     struct M68KLocalState *  mt_LocalState;
 
-    uint32_t        mt_ARMCode[] __attribute__((aligned(64)));
+    uint32_t        mt_HostCode[] __attribute__((aligned(64)));
 };
 
 #define CHAIN_EPOCH_NONE    0x8000000000000000ULL   /* never reached by JIT_EPOCH */

@@ -188,12 +188,12 @@ static inline uint32_t * FindUnitQuick()
         if (node->ptu_Key == key)
         {
             /* Tell CPU we are going to execute the code soon, give it time to prefetch eventually */
-            asm volatile ("prfm plil1keep, [%0]"::"r"(node->ptu_ARMEntryPoint));
+            asm volatile ("prfm plil1keep, [%0]"::"r"(node->ptu_HostEntryPoint));
 
 #if EMU68_USE_LRU
-            cache.insertBlock(node->ptu_PPCAddress, (uint32_t*)node->ptu_ARMEntryPoint);
+            cache.insertBlock(node->ptu_PPCAddress, (uint32_t*)node->ptu_HostEntryPoint);
 #endif
-            return (uint32_t *)(node->ptu_ARMEntryPoint);
+            return (uint32_t *)(node->ptu_HostEntryPoint);
         }
     }
 
@@ -358,13 +358,13 @@ void PPCMainLoop()
             }
 
 #if EMU68_USE_LRU
-            cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_ARMEntryPoint);
+            cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_HostEntryPoint);
 #endif
             /* Load CPU context */
             loadContext(GET_HOST_CTX());
             __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(PC));
             /* Prepare ARM pointer in x12 and call it */
-            ARMCode = (void (*)())node->ptu_ARMEntryPoint;
+            ARMCode = (void (*)())node->ptu_HostEntryPoint;
             ARMCode();
         }
     }

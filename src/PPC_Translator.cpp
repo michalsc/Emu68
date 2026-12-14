@@ -1987,25 +1987,25 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     unit->ptu_CompileTime = time_end - time_start;
 
     /* Set-up entry point */
-    unit->ptu_ARMEntryPoint = &unit->ptu_ARMCode[0];
-    unit->ptu_ARMEntryPoint = (void *)((uintptr_t)unit->ptu_ARMEntryPoint | 0x0000001000000000ULL);
+    unit->ptu_HostEntryPoint = &unit->ptu_HostCode[0];
+    unit->ptu_HostEntryPoint = (void *)((uintptr_t)unit->ptu_HostEntryPoint | 0x0000001000000000ULL);
 
     /* Copy the code to the new location */
     /* Both buffers are 64-byte aligned and unit_length is rounded up to 64 bytes */
-    CopyAligned64(&unit->ptu_ARMCode[0], local_translator.tc_CodeStart, line_length);
+    CopyAligned64(&unit->ptu_HostCode[0], local_translator.tc_CodeStart, line_length);
 
     /* The code is ready, so flush the caches*/
-    arm_flush_cache((uintptr_t)&unit->ptu_ARMCode, line_length);
-    arm_icache_invalidate((intptr_t)unit->ptu_ARMEntryPoint, line_length);
+    arm_flush_cache((uintptr_t)&unit->ptu_HostCode, line_length);
+    arm_icache_invalidate((intptr_t)unit->ptu_HostEntryPoint, line_length);
 
     /* Tell CPU we are going to execute the code soon, give it time to prefetch while CRC is still calculated */
-    asm volatile ("prfm plil1keep, [%0]"::"r"(unit->ptu_ARMEntryPoint));
+    asm volatile ("prfm plil1keep, [%0]"::"r"(unit->ptu_HostEntryPoint));
     /* If more than 16 ARM instructions were generated, prefetch another line of cache */
     if (arm_insn_count > 16)
-        asm volatile ("prfm plil1keep, [%0, #64]"::"r"(unit->ptu_ARMEntryPoint));
+        asm volatile ("prfm plil1keep, [%0, #64]"::"r"(unit->ptu_HostEntryPoint));
 
     unit->ptu_PPCInsnCnt = insn_count;
-    unit->ptu_ARMInsnCnt = arm_insn_count;
+    unit->ptu_HostInsnCnt = arm_insn_count;
     
     unit->ptu_PPCAddress = (uint32_t)(uintptr_t)orig_ppccodeptr;
     unit->ptu_PPCLow = (uint32_t)(uintptr_t)ppc_low;
@@ -2035,22 +2035,22 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     if (debug) {
         kprintf("[PPC] Block checksum: %08x, Fingerprint: %08x\n", unit->ptu_CRC32, unit->ptu_Fingerprint);
         kprintf("[PPC] Compile time: %d, Verify time: %d\n", unit->ptu_CompileTime, unit->ptu_VerifyTime);
-        kprintf("[PPC] ARM code at %p\n", unit->ptu_ARMEntryPoint);
+        kprintf("[PPC] ARM code at %p\n", unit->ptu_HostEntryPoint);
     }
 
     if (debug)
     {
         kprintf("-- ARM Code dump --\n");
-        for (uint32_t i=0; i < unit->ptu_ARMInsnCnt; i++)
+        for (uint32_t i=0; i < unit->ptu_HostInsnCnt; i++)
         {
             if ((i % 5) == 0)
                 kprintf("   ");
-            uint32_t insn = LE32(unit->ptu_ARMCode[i]);
+            uint32_t insn = LE32(unit->ptu_HostCode[i]);
             kprintf(" %02x %02x %02x %02x", insn & 0xff, (insn >> 8) & 0xff, (insn >> 16) & 0xff, (insn >> 24) & 0xff);
             if ((i % 5) == 4)
                 kprintf("\n");
         }
-        if (unit->ptu_ARMInsnCnt % 5 != 0)
+        if (unit->ptu_HostInsnCnt % 5 != 0)
             kprintf("\n");
         if (debug > 3)
         {
@@ -2058,7 +2058,7 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
             #if 0
             for (unsigned i=0; i < insn_count; i++)
             {
-                kprintf("    %p -> %08x", local_state[i].mls_PPCPtr, local_state[i].mls_ARMOffset);
+                kprintf("    %p -> %08x", local_state[i].mls_PPCPtr, local_state[i].mls_HostOffset);
                 for (int r=0; r < 16; r++) {
                     if (local_state[i].mls_RegMap[r] != 0xff) {
                         kprintf(" %c%d=r%d%s", r < 8 ? 'D' : 'A', r % 8, local_state[i].mls_RegMap[r] & 15,

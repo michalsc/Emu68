@@ -59,7 +59,7 @@ struct DoubleExitBlock
 */
 struct ChainSlot
 {
-    uint64_t    cs_ARMEntry;
+    uint64_t    cs_HostEntry;
     uint64_t    cs_Epoch;
     uint32_t    cs_M68kAddress;
 } __attribute__((packed, aligned(4), may_alias));
