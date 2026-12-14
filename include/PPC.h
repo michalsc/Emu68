@@ -13,12 +13,13 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include <emu68/Node>
+#include <emu68/ppc/PPCState.hpp>
+#include <emu68/ppc/Emit.hpp>
 
 #include "A64.h"
 
 #include <emu68/TranslatorContext>
 #include <emu68/ppc/PPCTranslatorContext.hpp>
-#include <emu68/ppc/Opcode.hpp>
 
 namespace Emu68::PPC {
 
@@ -32,73 +33,6 @@ struct ExitBlock : public Emu68::Node
     } *         eb_Fixup;
     uint32_t *  eb_ARMCode;
 };
-
-struct PPCState
-{
-    /* UISA - integer part */
-    uint32_t GPR[32];
-    uint32_t CR;    /* Must follow GPR immediately! */
-    uint32_t XER;   /* Must follow CR immediately! */
-    uint32_t LR;
-    uint32_t CTR;   /* Must follow LR immediately! */
-    uint32_t PC;
-
-    /* UISA - FPU Part */
-    uint32_t FPSCR;
-    union {
-        double FPR[32];
-        uint64_t FPR_u64[32];
-    } __attribute__((aligned(8)));
-
-    /* VEA */
-    uint64_t TB_offset;
-
-    /* Async IRQ part */
-    union {
-        struct {
-            volatile uint8_t ARM;
-            volatile uint8_t ARM_err;
-            volatile uint8_t EXT;
-            volatile uint8_t RESET;
-            volatile uint8_t DEC;
-        } INT;
-        volatile uint64_t INT64;
-    };
-
-    /* OEA */
-    uint32_t MSR;
-    uint32_t SRR0;
-    uint32_t SRR1;
-    uint32_t SPRG[8];
-    uint32_t DAR;
-    uint32_t DSISR;
-
-    uint64_t INSN_COUNT;
-    uint32_t JIT_CACHE_MISS;
-    uint32_t JIT_UNIT_COUNT;
-    uint32_t JIT_CACHE_TOTAL;
-    uint32_t JIT_CACHE_FREE;
-    uint32_t JIT_CONTROL;
-    uint32_t JIT_CONTROL2;
-    uint32_t BASEREG;
-    uint8_t * M68K_FLAG;
-};
-
-#define MSR_LE      0x000001
-#define MSR_RI      0x000002
-#define MSR_DR      0x000010
-#define MSR_IR      0x000020
-#define MSR_IP      0x000040
-#define MSR_FE1     0x000100
-#define MSR_BE      0x000200
-#define MSR_SE      0x000400
-#define MSR_FE0     0x000800
-#define MSR_ME      0x001000
-#define MSR_FP      0x002000
-#define MSR_PR      0x004000
-#define MSR_EE      0x008000
-#define MSR_ILE     0x010000
-#define MSR_POW     0x040000
 
 #define REG_PC      18
 #define REG_LR      28
@@ -421,174 +355,6 @@ void setCRnLogic(PPCTranslatorContext *tc, uint8_t cr);
 void setCRnLogicNoMinus(PPCTranslatorContext *tc, uint8_t cr);
 void setCRnUnsigned(PPCTranslatorContext *tc, uint8_t cr);
 void setCRnSigned(PPCTranslatorContext *tc, uint8_t cr);
-
-int wait(PPCTranslatorContext *tc, uint32_t opcode);
-int addi(PPCTranslatorContext *tc, uint32_t opcode);
-int addis(PPCTranslatorContext *tc, uint32_t opcode);
-int cmpi(PPCTranslatorContext *tc, uint32_t opcode);
-int cmpli(PPCTranslatorContext *tc, uint32_t opcode);
-int ori(PPCTranslatorContext *tc, uint32_t opcode);
-int oris(PPCTranslatorContext *tc, uint32_t opcode);
-int andi_dot(PPCTranslatorContext *tc, uint32_t opcode);
-int andis_dot(PPCTranslatorContext *tc, uint32_t opcode);
-int xori(PPCTranslatorContext *tc, uint32_t opcode);
-int xoris(PPCTranslatorContext *tc, uint32_t opcode);
-int rlwimix(PPCTranslatorContext *tc, uint32_t opcode);
-int rlwinmx(PPCTranslatorContext *tc, uint32_t opcode);
-int rlwnmx(PPCTranslatorContext *tc, uint32_t opcode);
-int orx(PPCTranslatorContext *tc, uint32_t opcode);
-int cntlzwx(PPCTranslatorContext *tc, uint32_t opcode);
-int mulhwux(PPCTranslatorContext *tc, uint32_t opcode);
-int mulhwx(PPCTranslatorContext *tc, uint32_t opcode);
-int andx(PPCTranslatorContext *tc, uint32_t opcode);
-int norx(PPCTranslatorContext *tc, uint32_t opcode);
-int andcx(PPCTranslatorContext *tc, uint32_t opcode);
-int eqvx(PPCTranslatorContext *tc, uint32_t opcode);
-int xorx(PPCTranslatorContext *tc, uint32_t opcode);
-int orcx(PPCTranslatorContext *tc, uint32_t opcode);
-int nandx(PPCTranslatorContext *tc, uint32_t opcode);
-int mulli(PPCTranslatorContext *tc, uint32_t opcode);
-int addx(PPCTranslatorContext *tc, uint32_t opcode);
-int addic(PPCTranslatorContext *tc, uint32_t opcode);
-int addic_dot(PPCTranslatorContext *tc, uint32_t opcode);
-int subfx(PPCTranslatorContext *tc, uint32_t opcode);
-int subfic(PPCTranslatorContext *tc, uint32_t opcode);
-int subfcx(PPCTranslatorContext *tc, uint32_t opcode);
-int addcx(PPCTranslatorContext *tc, uint32_t opcode);
-int addex(PPCTranslatorContext *tc, uint32_t opcode);
-int subfex(PPCTranslatorContext *tc, uint32_t opcode);
-int addzex(PPCTranslatorContext *tc, uint32_t opcode);
-int addmex(PPCTranslatorContext *tc, uint32_t opcode);
-int subfzex(PPCTranslatorContext *tc, uint32_t opcode);
-int subfmex(PPCTranslatorContext *tc, uint32_t opcode);
-int cmp(PPCTranslatorContext *tc, uint32_t opcode);
-int cmpl(PPCTranslatorContext *tc, uint32_t opcode);
-int negx(PPCTranslatorContext *tc, uint32_t opcode);
-int divwux(PPCTranslatorContext *tc, uint32_t opcode);
-int divwx(PPCTranslatorContext *tc, uint32_t opcode);
-int mullwx(PPCTranslatorContext *tc, uint32_t opcode);
-int srwx(PPCTranslatorContext *tc, uint32_t opcode);
-int slwx(PPCTranslatorContext *tc, uint32_t opcode);
-int srawix(PPCTranslatorContext *tc, uint32_t opcode);
-int srawx(PPCTranslatorContext *tc, uint32_t opcode);
-int extsbx(PPCTranslatorContext *tc, uint32_t opcode);
-int extshx(PPCTranslatorContext *tc, uint32_t opcode);
-
-int lbz(PPCTranslatorContext *tc, uint32_t opcode);
-int lbzx(PPCTranslatorContext *tc, uint32_t opcode);
-int lbzu(PPCTranslatorContext *tc, uint32_t opcode);
-int lbzux(PPCTranslatorContext *tc, uint32_t opcode);
-
-int lha(PPCTranslatorContext *tc, uint32_t opcode);
-int lhax(PPCTranslatorContext *tc, uint32_t opcode);
-int lhau(PPCTranslatorContext *tc, uint32_t opcode);
-int lhaux(PPCTranslatorContext *tc, uint32_t opcode);
-
-int lhz(PPCTranslatorContext *tc, uint32_t opcode);
-int lhzx(PPCTranslatorContext *tc, uint32_t opcode);
-int lhzu(PPCTranslatorContext *tc, uint32_t opcode);
-int lhzux(PPCTranslatorContext *tc, uint32_t opcode);
-int lhbrx(PPCTranslatorContext *tc, uint32_t opcode);
-
-int lwz(PPCTranslatorContext *tc, uint32_t opcode);
-int lwzx(PPCTranslatorContext *tc, uint32_t opcode);
-int lwzu(PPCTranslatorContext *tc, uint32_t opcode);
-int lwzux(PPCTranslatorContext *tc, uint32_t opcode);
-int lwbrx(PPCTranslatorContext *tc, uint32_t opcode);
-int lwarx(PPCTranslatorContext *tc, uint32_t opcode);
-
-int stb(PPCTranslatorContext *tc, uint32_t opcode);
-int stbx(PPCTranslatorContext *tc, uint32_t opcode);
-int stbu(PPCTranslatorContext *tc, uint32_t opcode);
-int stbux(PPCTranslatorContext *tc, uint32_t opcode);
-
-int sth(PPCTranslatorContext *tc, uint32_t opcode);
-int sthx(PPCTranslatorContext *tc, uint32_t opcode);
-int sthu(PPCTranslatorContext *tc, uint32_t opcode);
-int sthux(PPCTranslatorContext *tc, uint32_t opcode);
-int sthbrx(PPCTranslatorContext *tc, uint32_t opcode);
-
-int stw(PPCTranslatorContext *tc, uint32_t opcode);
-int lmw(PPCTranslatorContext *tc, uint32_t opcode);
-int stmw(PPCTranslatorContext *tc, uint32_t opcode);
-int stwx(PPCTranslatorContext *tc, uint32_t opcode);
-int stwu(PPCTranslatorContext *tc, uint32_t opcode);
-int stwux(PPCTranslatorContext *tc, uint32_t opcode);
-int stwcx_dot(PPCTranslatorContext *tc, uint32_t opcode);
-int stwbrx(PPCTranslatorContext *tc, uint32_t opcode);
-
-int stfd(PPCTranslatorContext *tc, uint32_t opcode);
-int stfs(PPCTranslatorContext *tc, uint32_t opcode);
-int stfdu(PPCTranslatorContext *tc, uint32_t opcode);
-int stfsu(PPCTranslatorContext *tc, uint32_t opcode);
-int stfdx(PPCTranslatorContext *tc, uint32_t opcode);
-int stfsx(PPCTranslatorContext *tc, uint32_t opcode);
-int stfdux(PPCTranslatorContext *tc, uint32_t opcode);
-int stfsux(PPCTranslatorContext *tc, uint32_t opcode);
-int stfiwx(PPCTranslatorContext *tc, uint32_t opcode);
-
-int lfd(PPCTranslatorContext *tc, uint32_t opcode);
-int lfs(PPCTranslatorContext *tc, uint32_t opcode);
-int lfdu(PPCTranslatorContext *tc, uint32_t opcode);
-int lfsu(PPCTranslatorContext *tc, uint32_t opcode);
-int lfdx(PPCTranslatorContext *tc, uint32_t opcode);
-int lfsx(PPCTranslatorContext *tc, uint32_t opcode);
-int lfdux(PPCTranslatorContext *tc, uint32_t opcode);
-int lfsux(PPCTranslatorContext *tc, uint32_t opcode);
-
-int fmadd(PPCTranslatorContext *tc, uint32_t opcode);
-int fcmpu(PPCTranslatorContext *tc, uint32_t opcode);
-int fmrx(PPCTranslatorContext *tc, uint32_t opcode);
-int fctiwzx(PPCTranslatorContext *tc, uint32_t opcode);
-int fdivx(PPCTranslatorContext *tc, uint32_t opcode);
-int fmulx(PPCTranslatorContext *tc, uint32_t opcode);
-int faddx(PPCTranslatorContext *tc, uint32_t opcode);
-int fsubx(PPCTranslatorContext *tc, Opcode opcode);
-int fsqrtx(PPCTranslatorContext *tc, uint32_t opcode);
-int fselx(PPCTranslatorContext *tc, uint32_t opcode);
-int fmsubx(PPCTranslatorContext *tc, uint32_t opcode);
-int fnmaddx(PPCTranslatorContext *tc, uint32_t opcode);
-int fnmsubx(PPCTranslatorContext *tc, uint32_t opcode);
-int faddsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fsubsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fmulsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fdivsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fsqrtsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fmaddsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fmsubsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fnmaddsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fnmsubsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fctiwx(PPCTranslatorContext *tc, uint32_t opcode);
-int frspx(PPCTranslatorContext *tc, uint32_t opcode);
-int fnegx(PPCTranslatorContext *tc, uint32_t opcode);
-int fabsx(PPCTranslatorContext *tc, uint32_t opcode);
-int fnabsx(PPCTranslatorContext *tc, uint32_t opcode);
-int mffsx(PPCTranslatorContext *tc, uint32_t opcode);
-int mtfsfx(PPCTranslatorContext *tc, uint32_t opcode);
-int mtfsfix(PPCTranslatorContext *tc, uint32_t opcode);
-int mtfsb0x(PPCTranslatorContext *tc, uint32_t opcode);
-int mtfsb1x(PPCTranslatorContext *tc, uint32_t opcode);
-
-int mftb(PPCTranslatorContext *tc, uint32_t opcode);
-int mtspr(PPCTranslatorContext *tc, uint32_t opcode);
-int mfspr(PPCTranslatorContext *tc, uint32_t opcode);
-int mtmsr(PPCTranslatorContext *tc, uint32_t opcode);
-int mfmsr(PPCTranslatorContext *tc, uint32_t opcode);
-int tw(PPCTranslatorContext *tc, uint32_t opcode);
-int twi(PPCTranslatorContext *tc, uint32_t opcode);
-int sync(PPCTranslatorContext *tc, uint32_t opcode);
-int icbi(PPCTranslatorContext *tc, uint32_t opcode);
-int eieio(PPCTranslatorContext *tc, uint32_t opcode);
-int isync(PPCTranslatorContext *tc, uint32_t opcode);
-int dcbi(PPCTranslatorContext *tc, uint32_t opcode);
-int dcba(PPCTranslatorContext *tc, uint32_t opcode);
-int dcbz(PPCTranslatorContext *tc, uint32_t opcode);
-int dcbf(PPCTranslatorContext *tc, uint32_t opcode);
-int dcbt(PPCTranslatorContext *tc, uint32_t opcode);
-int dcbtst(PPCTranslatorContext *tc, uint32_t opcode);
-int dcbst(PPCTranslatorContext *tc, uint32_t opcode);
-int sc(PPCTranslatorContext *tc, uint32_t opcode);
-int rfi(PPCTranslatorContext *tc, uint32_t opcode);
 
 } // Emit
 
