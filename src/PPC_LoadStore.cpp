@@ -533,22 +533,34 @@ int stwcx_dot(PPCTranslatorContext *tc, uint32_t opcode)
 
     GPR reg_ra = ra != 0 ? tc->mapGPRForRead(ra) : GPR();
     GPR reg_rb = tc->mapGPRForRead(rb);
-    GPR reg_rs = tc->mapGPRForWrite(rs);
+    GPR reg_rs = tc->mapGPRForRead(rs);
     GPR reg_cr = tc->mapGPRForReadAndWrite(CRn);
     GPR tmp = GPR::allocate();
     GPR base(reg_rb.get());
 
-    /* If Ra is 0, then address is the displacement, only */
+    /* rA == 0: the effective address is rB alone */
     if (ra != 0) {
         base = GPR::allocate();
         tc->emit(add_reg(base, reg_rb, reg_ra, LSL, 0));
     }
 
     tc->emit({
-        stlxr(base, reg_rs, tmp),
-        cmp_immed(tmp, 0),
-        bic_immed(reg_cr, reg_cr, 1, 3),
-        orr_immed(tmp, reg_cr, 1, 3),
+        stxr(base, reg_rs, tmp),                  /* tmp = 0 on success */
+        cmp_immed(tmp, 0),                        /* flags: EQ = success */
+        bic_immed(reg_cr, reg_cr, 4, 4)           /* CR0 = 0000 */
+    });
+
+#if PPC_SO_PROPAGATION
+    GPR reg_xer = tc->tryGetGPR(XERn);
+    if (reg_xer.isValid())
+        tc->emit(lsr(tmp, reg_xer, 31));
+    else
+        tc->emit({ mov_simd_to_reg(tmp, REG_XER), lsr(tmp, tmp, 31) });
+    tc->emit(orr_reg(reg_cr, reg_cr, tmp, LSL, 28));   /* CR0[SO] = XER[SO] */
+#endif
+
+    tc->emit({
+        orr_immed(tmp, reg_cr, 1, 3),             /* tmp = CR | EQ */
         csel(reg_cr, tmp, reg_cr, A64_CC_EQ)
     });
 
