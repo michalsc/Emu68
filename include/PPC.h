@@ -12,6 +12,7 @@
 
 #include <emu68/ppc/PPCState.hpp>
 #include <emu68/ppc/Emit.hpp>
+#include <emu68/ppc/PPCTranslationUnit.hpp>
 
 #if defined(__aarch64__)
 #include <emu68/aarch64/ppc_jit.hpp>

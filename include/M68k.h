@@ -13,6 +13,7 @@
 
 #include <emu68/m68k/state.h>
 #include <emu68/m68k/opcode.h>
+#include <emu68/m68k/translation_unit.h>
 
 #if defined(__aarch64__)
 #include <emu68/aarch64/m68k_jit.h>

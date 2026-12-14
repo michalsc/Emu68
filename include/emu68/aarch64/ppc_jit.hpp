@@ -12,9 +12,9 @@
 
 #include <stdint.h>
 #include <stdarg.h>
-#include <emu68/Node>
 #include <emu68/ppc/PPCState.hpp>
 #include <emu68/ppc/Emit.hpp>
+#include <emu68/ppc/PPCTranslationUnit.hpp>
 
 #include "A64.h"
 
@@ -238,49 +238,6 @@ struct ExitBlock : public Emu68::Node
 #define GPR31       GPR31_VN,GPR31_SIZE,GPR31_POS
 #define REG_CR      REG_CR_VN,REG_CR_SIZE,REG_CR_POS
 #define REG_XER     REG_XER_VN,REG_XER_SIZE,REG_XER_POS
-
-struct PPCTranslationUnit;
-struct TranslationUnitLRU : public Emu68::Node {
-    PPCTranslationUnit *unit;
-    TranslationUnitLRU(PPCTranslationUnit *node = nullptr) : unit(node) {}
-};
-
-struct PPCTranslationUnit : public Emu68::Node
-{
-    /* Hot part of the structure shall preferably reside in one or at most two cache lines */
-    //struct Node         ptu_HashNode;       /* 00: 2 x 8 bytes - prev and next pointer in the has table bucket */
-    union {
-        struct {
-            uint32_t    ptu_Epoch;          /* 16: 2 x 4 bytes - first 32-bit epoch incremented after every cache flush */
-            uint32_t    ptu_PPCAddress;     /*                   followed by 32-bit PPC entry address */
-        };
-        uint64_t        ptu_Key;            /*     1 x 8 bytes - match key, the two above combined */
-    };
-    void *              ptu_ARMEntryPoint;  /* 24: 1 x 8 bytes - entry point for AArch64 code */
-
-    /* Less hot part - in case cache line is 32 bytes long, only */
-    uint32_t            ptu_CRC32;          /* 32: 1 x 4 bytes - CRC32 of the whole block*/
-    uint32_t            ptu_Fingerprint;    /* 36: 1 x 4 bytes - *mt_M68kAddress ^ *(mt_M68kAddress + 4) */
-    uint32_t            ptu_PPCLow;        /* 40: 1 x 4 bytes - lowest m68k address in this block */
-    uint32_t            ptu_PPCHigh;       /* 44: 1 x 4 bytes - highest m68k address in this block */
-    TranslationUnitLRU  ptu_LRU;
-
-    /* Cold part of the structure */
-    uint32_t            ptu_PPCInsnCnt;
-    uint32_t            ptu_ARMInsnCnt;
-    uint32_t            ptu_CompileTime;
-    uint32_t            ptu_VerifyTime;
-    #if 0
-    uint32_t        mt_PrologueSize;
-    uint32_t        mt_EpilogueSize;
-    uint32_t        mt_Conditionals;
-    uint64_t        mt_UseCount;
-    uint64_t        mt_FetchCount;
-    #endif
-    struct PPCLocalState * ptu_LocalState;
-
-    uint32_t            ptu_ARMCode[0] __attribute__((aligned(64)));
-};
 
 #if 0
 uint8_t AllocARMRegister(TranslatorContext *tc);
