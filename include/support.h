@@ -118,16 +118,6 @@ static inline void wr8(uintptr_t iobase, uint8_t value) {
     *(volatile uint8_t *)(iobase) = value;
 }
 
-#if defined(__aarch64__)
-static inline void dsb() {
-    __asm__ volatile ("dsb sy");
-}
-
-static inline void dmb() {
-    __asm__ volatile ("dmb sy");
-}
-#endif
-
 typedef void (*putc_func)(void *data, char c);
 void vkprintf_pc(putc_func putc_f, void *putc_data, const char * format, va_list args);
 void kprintf_pc(putc_func putc_f, void *putc_data, const char * format, ...);
