@@ -1758,6 +1758,14 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
         }
     }
 
+    /*
+        Loop back only if translation ended at the block entry. It can stop in the
+        middle of an unrolled copy of the loop body (instruction limit, stop/break
+        markers, backward-jump limit); jumping back to the start from there would
+        skip the rest of the body. Same check as in the M68k translator.
+    */
+    if (orig_ppccodeptr != local_translator.getPC()) inner_loop = FALSE;
+
     if (inner_loop && local_translator.tc_InsnCount == 1 && local_translator.getPC()[0] == 0x48000000) {
         kprintf("[PPC] Replacing ARM opcode %08x for the endless PPC loop\n", local_translator.tc_CodePtr[-1]);
         
