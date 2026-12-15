@@ -82,7 +82,17 @@ int stbu(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for store directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( strb_offset_preindex(base, reg, d));
+                if (rs == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                mov_reg(tmp, reg),
+                strb_offset_preindex(base, tmp, d)
+            });
+        } else {
+            tc->emit({
+                strb_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff) {
         tc->emit({ 
@@ -448,7 +458,18 @@ int stwu(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for store directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( str_offset_preindex(base, reg, d));
+        /* If base register and stored register are the same, make a copy */
+        if (rs == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                mov_reg(tmp, reg),
+                str_offset_preindex(base, tmp, d)
+            });
+        } else {
+            tc->emit({
+                str_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff && (d & 3) == 0) {
         tc->emit({ 
@@ -493,7 +514,17 @@ int sthu(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for store directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( strh_offset_preindex(base, reg, d));
+        if (rs == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                mov_reg(tmp, reg),
+                strh_offset_preindex(base, tmp, d)
+            });
+        } else {
+            tc->emit({
+                strh_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff && (d & 1) == 0) {
         tc->emit({ 
@@ -686,7 +717,17 @@ int lbzu(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for load directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( ldrb_offset_preindex(base, reg, d));
+        if (rd == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                ldrb_offset_preindex(base, tmp, d),
+                mov_reg(reg, tmp),
+            });
+        } else {
+            tc->emit({
+                ldrb_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff) {
         tc->emit({ 
@@ -826,7 +867,17 @@ int lhau(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for load directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( ldrsh_offset_preindex(base, reg, d));
+        if (rd == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                ldrsh_offset_preindex(base, tmp, d),
+                mov_reg(reg, tmp),
+            });
+        } else {
+            tc->emit({
+                ldrsh_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff && (d & 1) == 0) {
         tc->emit({ 
@@ -995,7 +1046,17 @@ int lhzu(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for load directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( ldrh_offset_preindex(base, reg, d));
+        if (rd == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                ldrh_offset_preindex(base, tmp, d),
+                mov_reg(reg, tmp),
+            });
+        } else {
+            tc->emit({
+                ldrh_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff && (d & 1) == 0) {
         tc->emit({ 
@@ -1137,7 +1198,17 @@ int lwzu(PPCTranslatorContext *tc, uint32_t opcode)
 
     /* Ra is a register, check if displacement can be used for load directly */
     if (d >= -256 && d <= 255) {
-        tc->emit( ldr_offset_preindex(base, reg, d));
+        if (rd == ra) {
+            GPR tmp = GPR::allocate();
+            tc->emit({
+                ldr_offset_preindex(base, tmp, d),
+                mov_reg(reg, tmp),
+            });
+        } else {
+            tc->emit({
+                ldr_offset_preindex(base, reg, d)
+            });
+        }
     }
     else if (d >= 0 && d <= 0xfff && (d & 3) == 0) {
         tc->emit({ 
