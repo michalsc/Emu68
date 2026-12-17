@@ -55,6 +55,13 @@ static inline void setLastPC(uint32_t pc)
 
 extern struct List ICache[EMU68_HASHSIZE];
 extern struct M68KState *__m68k_state;
+
+/* Chipset interrupt shadows, maintained in aarch64/vectors.c */
+extern struct INT_shadow {
+    uint16_t INTENA;
+    uint16_t INTREQ;
+    uint8_t  ARMPending;
+} INT_shadow;
 //void M68K_LoadContext(struct M68KState *ctx);
 //void M68K_SaveContext(struct M68KState *ctx);
 void M68K_PrintContext(struct M68KState *ctx);
@@ -438,7 +445,19 @@ void ProcessIRQ(struct M68KState *ctx)
         }
         else if (ctx->INTF.PPC)
         {
+#ifdef PISTORM_ANY_MODEL
+            /*
+                PPC requests are shown to exec as PORTS (INTREQR bit 3, vectors.c), so
+                level 2 is raised only while INTEN and PORTS are enabled, as the chipset
+                would. The request stays latched in INTF.PPC and is delivered after
+                Enable(). The flag is set by the PPC core, so the gate is checked here
+                rather than when it is set.
+            */
+            if ((INT_shadow.INTENA & 0x4008) == 0x4008)
+                level = 2;
+#else
             level = 2;
+#endif
         }
 
         /* Now, if Higher-level interrupt was coming from Paula, report it */

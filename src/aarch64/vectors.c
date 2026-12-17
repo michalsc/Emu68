@@ -103,6 +103,8 @@ struct INT_shadow {
     uint8_t  ARMPending;
 } INT_shadow;
 
+extern struct M68KState *__m68k_state;
+
 void  __attribute__((used)) __stub_vectors()
 { __asm__ volatile(
 "       .section .vectors               \n"
@@ -708,36 +710,40 @@ int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far
         }
     }
 
-    if ((far & ~1) == INTENAR) {
-        if (size == 2)
-            INT_shadow.INTENA = *value;
-        else {
-            if (far & 1) {
-                INT_shadow.INTENA = (INT_shadow.INTENA & 0xff00) | (*value & 0xff);
-            }
-            else {
-                INT_shadow.INTENA = (INT_shadow.INTENA & 0x00ff) | ((*value & 0xff) << 8);
-            }
-        }
-    }
-
-    if ((far & ~1) == INTREQR) {
-        if (size == 2)
+    /*
+        INTENAR (0xDFF01C) and INTREQR (0xDFF01E) as seen by byte, word and longword
+        reads (move.l $dff01c reads both). The shadows keep what the chipset returned;
+        the request bits of Emu68's own interrupt sources are added to the value only
+        and never stored, so an INTREQ write by the guest neither clears nor sets them.
+    */
+    if (size <= 8 && far <= INTREQR + 1 && far + size > INTENAR)
+    {
+        for (uint64_t a = far; a < far + size; a++)
         {
-            INT_shadow.INTREQ = *value;
-            if (INT_shadow.ARMPending)
-                *value |= 0x2000;
-        }
-        else {
-            if (far & 1) {
-                INT_shadow.INTREQ = (INT_shadow.INTREQ & 0xff00) | (*value & 0xff);
+            if (a < INTENAR || a > INTREQR + 1)
+                continue;
+
+            uint16_t b = (*value >> (8 * (far + size - 1 - a))) & 0xff;
+
+            switch (a - INTENAR)
+            {
+                case 0: INT_shadow.INTENA = (INT_shadow.INTENA & 0x00ff) | (b << 8); break;
+                case 1: INT_shadow.INTENA = (INT_shadow.INTENA & 0xff00) | b;        break;
+                case 2: INT_shadow.INTREQ = (INT_shadow.INTREQ & 0x00ff) | (b << 8); break;
+                case 3: INT_shadow.INTREQ = (INT_shadow.INTREQ & 0xff00) | b;        break;
             }
-            else {
-                INT_shadow.INTREQ = (INT_shadow.INTREQ & 0x00ff) | ((*value & 0xff) << 8);
-                if (INT_shadow.ARMPending)
-                    *value |= 0x20;
-            }
         }
+
+        /* ARM interrupt pending: EXTER, bit 13 = bit 5 of the byte at 0xDFF01E */
+        if (INT_shadow.ARMPending && far <= INTREQR && far + size > INTREQR)
+            *value |= 0x20ULL << (8 * (far + size - 1 - INTREQR));
+
+        /*
+            PPC interrupt pending: PORTS, bit 3 of the byte at 0xDFF01F. Taken from the
+            live flag, which only powerpc.library's server clears (MOVEC JITCTRL2 bit 30).
+        */
+        if (__m68k_state->INTF.PPC && far <= INTREQR + 1 && far + size > INTREQR + 1)
+            *value |= 0x08ULL << (8 * (far + size - 1 - (INTREQR + 1)));
     }
 
     if (far == CIAAPRA) {
