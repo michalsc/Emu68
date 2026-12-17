@@ -927,70 +927,38 @@ uint32_t get_fpn_as_single(int fpn) {
     uint32_t ret = 0;
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov %w0, v0.s[0]":"=r"(ret));
-            break;
-
-        case 1:
-            __asm__ volatile("mov %w0, v1.s[0]":"=r"(ret));
-            break;
-
-        case 2:
-            __asm__ volatile("mov %w0, v2.s[0]":"=r"(ret));
-            break;
-
-        case 3:
-            __asm__ volatile("mov %w0, v3.s[0]":"=r"(ret));
-            break;
-
-        case 4:
-            __asm__ volatile("mov %w0, v4.s[0]":"=r"(ret));
-            break;
-
-        case 5:
-            __asm__ volatile("mov %w0, v5.s[0]":"=r"(ret));
-            break;
-
-        case 6:
-            __asm__ volatile("mov %w0, v6.s[0]":"=r"(ret));
-            break;
-
-        case 7:
-            __asm__ volatile("mov %w0, v7.s[0]":"=r"(ret));
-            break;
-
-        case 8:
-            __asm__ volatile("mov %w0, v8.s[0]":"=r"(ret));
-            break;
-
-        case 9:
-            __asm__ volatile("mov %w0, v9.s[0]":"=r"(ret));
-            break;
-
-        case 10:
-            __asm__ volatile("mov %w0, v10.s[0]":"=r"(ret));
-            break;
-
-        case 11:
-            __asm__ volatile("mov %w0, v11.s[0]":"=r"(ret));
-            break;
-
-        case 12:
-            __asm__ volatile("mov %w0, v12.s[0]":"=r"(ret));
-            break;
-
-        case 13:
-            __asm__ volatile("mov %w0, v13.s[0]":"=r"(ret));
-            break;
-
-        case 14:
-            __asm__ volatile("mov %w0, v14.s[0]":"=r"(ret));
-            break;
-
-        case 15:
-            __asm__ volatile("mov %w0, v15.s[0]":"=r"(ret));
-            break;
-
+        case 0:  __asm__ volatile("mov %w0,  v0.s[0]":"=r"(ret));   break;
+        case 1:  __asm__ volatile("mov %w0,  v1.s[0]":"=r"(ret));   break;
+        case 2:  __asm__ volatile("mov %w0,  v2.s[0]":"=r"(ret));   break;
+        case 3:  __asm__ volatile("mov %w0,  v3.s[0]":"=r"(ret));   break;
+        case 4:  __asm__ volatile("mov %w0,  v4.s[0]":"=r"(ret));   break;
+        case 5:  __asm__ volatile("mov %w0,  v5.s[0]":"=r"(ret));   break;
+        case 6:  __asm__ volatile("mov %w0,  v6.s[0]":"=r"(ret));   break;
+        case 7:  __asm__ volatile("mov %w0,  v7.s[0]":"=r"(ret));   break;
+        case 8:  __asm__ volatile("mov %w0,  v8.s[0]":"=r"(ret));   break;
+        case 9:  __asm__ volatile("mov %w0,  v9.s[0]":"=r"(ret));   break;
+        case 10: __asm__ volatile("mov %w0, v10.s[0]":"=r"(ret));   break;
+        case 11: __asm__ volatile("mov %w0, v11.s[0]":"=r"(ret));   break;
+        case 12: __asm__ volatile("mov %w0, v12.s[0]":"=r"(ret));   break;
+        case 13: __asm__ volatile("mov %w0, v13.s[0]":"=r"(ret));   break;
+        case 14: __asm__ volatile("mov %w0, v14.s[0]":"=r"(ret));   break;
+        case 15: __asm__ volatile("mov %w0, v15.s[0]":"=r"(ret));   break;
+        case 16: __asm__ volatile("mov %w0, v16.s[0]":"=r"(ret));   break;
+        case 17: __asm__ volatile("mov %w0, v17.s[0]":"=r"(ret));   break;
+        case 18: __asm__ volatile("mov %w0, v18.s[0]":"=r"(ret));   break;
+        case 19: __asm__ volatile("mov %w0, v19.s[0]":"=r"(ret));   break;
+        case 20: __asm__ volatile("mov %w0, v20.s[0]":"=r"(ret));   break;
+        case 21: __asm__ volatile("mov %w0, v21.s[0]":"=r"(ret));   break;
+        case 22: __asm__ volatile("mov %w0, v22.s[0]":"=r"(ret));   break;
+        case 23: __asm__ volatile("mov %w0, v23.s[0]":"=r"(ret));   break;
+        case 24: __asm__ volatile("mov %w0, v24.s[0]":"=r"(ret));   break;
+        case 25: __asm__ volatile("mov %w0, v25.s[0]":"=r"(ret));   break;
+        case 26: __asm__ volatile("mov %w0, v26.s[0]":"=r"(ret));   break;
+        case 27: __asm__ volatile("mov %w0, v27.s[0]":"=r"(ret));   break;
+        case 28: __asm__ volatile("mov %w0, v28.s[0]":"=r"(ret));   break;
+        case 29: __asm__ volatile("mov %w0, v29.s[0]":"=r"(ret));   break;
+        case 30: __asm__ volatile("mov %w0, v30.s[0]":"=r"(ret));   break;
+        case 31: __asm__ volatile("mov %w0, v31.s[0]":"=r"(ret));   break;
         default:
             break;
     }
@@ -1002,69 +970,38 @@ uint64_t get_fpn_as_double(int fpn) {
     uint64_t ret = 0;
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov %0, v0.d[0]":"=r"(ret));
-            break;
-
-        case 1:
-            __asm__ volatile("mov %0, v1.d[0]":"=r"(ret));
-            break;
-
-        case 2:
-            __asm__ volatile("mov %0, v2.d[0]":"=r"(ret));
-            break;
-
-        case 3:
-            __asm__ volatile("mov %0, v3.d[0]":"=r"(ret));
-            break;
-
-        case 4:
-            __asm__ volatile("mov %0, v4.d[0]":"=r"(ret));
-            break;
-
-        case 5:
-            __asm__ volatile("mov %0, v5.d[0]":"=r"(ret));
-            break;
-
-        case 6:
-            __asm__ volatile("mov %0, v6.d[0]":"=r"(ret));
-            break;
-
-        case 7:
-            __asm__ volatile("mov %0, v7.d[0]":"=r"(ret));
-            break;
-
-        case 8:
-            __asm__ volatile("mov %0, v8.d[0]":"=r"(ret));
-            break;
-
-        case 9:
-            __asm__ volatile("mov %0, v9.d[0]":"=r"(ret));
-            break;
-
-        case 10:
-            __asm__ volatile("mov %0, v10.d[0]":"=r"(ret));
-            break;
-
-        case 11:
-            __asm__ volatile("mov %0, v11.d[0]":"=r"(ret));
-            break;
-
-        case 12:
-            __asm__ volatile("mov %0, v12.d[0]":"=r"(ret));
-            break;
-
-        case 13:
-            __asm__ volatile("mov %0, v13.d[0]":"=r"(ret));
-            break;
-
-        case 14:
-            __asm__ volatile("mov %0, v14.d[0]":"=r"(ret));
-            break;
-
-        case 15:
-            __asm__ volatile("mov %0, v15.d[0]":"=r"(ret));
-            break;
+        case 0:  __asm__ volatile("mov %0,  v0.d[0]":"=r"(ret));    break;
+        case 1:  __asm__ volatile("mov %0,  v1.d[0]":"=r"(ret));    break;
+        case 2:  __asm__ volatile("mov %0,  v2.d[0]":"=r"(ret));    break;
+        case 3:  __asm__ volatile("mov %0,  v3.d[0]":"=r"(ret));    break;
+        case 4:  __asm__ volatile("mov %0,  v4.d[0]":"=r"(ret));    break;
+        case 5:  __asm__ volatile("mov %0,  v5.d[0]":"=r"(ret));    break;
+        case 6:  __asm__ volatile("mov %0,  v6.d[0]":"=r"(ret));    break;
+        case 7:  __asm__ volatile("mov %0,  v7.d[0]":"=r"(ret));    break;
+        case 8:  __asm__ volatile("mov %0,  v8.d[0]":"=r"(ret));    break;
+        case 9:  __asm__ volatile("mov %0,  v9.d[0]":"=r"(ret));    break;
+        case 10: __asm__ volatile("mov %0, v10.d[0]":"=r"(ret));    break;
+        case 11: __asm__ volatile("mov %0, v11.d[0]":"=r"(ret));    break;
+        case 12: __asm__ volatile("mov %0, v12.d[0]":"=r"(ret));    break;
+        case 13: __asm__ volatile("mov %0, v13.d[0]":"=r"(ret));    break;
+        case 14: __asm__ volatile("mov %0, v14.d[0]":"=r"(ret));    break;
+        case 15: __asm__ volatile("mov %0, v15.d[0]":"=r"(ret));    break;
+        case 16: __asm__ volatile("mov %0, v16.d[0]":"=r"(ret));    break;
+        case 17: __asm__ volatile("mov %0, v17.d[0]":"=r"(ret));    break;
+        case 18: __asm__ volatile("mov %0, v18.d[0]":"=r"(ret));    break;
+        case 19: __asm__ volatile("mov %0, v19.d[0]":"=r"(ret));    break;
+        case 20: __asm__ volatile("mov %0, v20.d[0]":"=r"(ret));    break;
+        case 21: __asm__ volatile("mov %0, v21.d[0]":"=r"(ret));    break;
+        case 22: __asm__ volatile("mov %0, v22.d[0]":"=r"(ret));    break;
+        case 23: __asm__ volatile("mov %0, v23.d[0]":"=r"(ret));    break;
+        case 24: __asm__ volatile("mov %0, v24.d[0]":"=r"(ret));    break;
+        case 25: __asm__ volatile("mov %0, v25.d[0]":"=r"(ret));    break;
+        case 26: __asm__ volatile("mov %0, v26.d[0]":"=r"(ret));    break;
+        case 27: __asm__ volatile("mov %0, v27.d[0]":"=r"(ret));    break;
+        case 28: __asm__ volatile("mov %0, v28.d[0]":"=r"(ret));    break;
+        case 29: __asm__ volatile("mov %0, v29.d[0]":"=r"(ret));    break;
+        case 30: __asm__ volatile("mov %0, v30.d[0]":"=r"(ret));    break;
+        case 31: __asm__ volatile("mov %0, v31.d[0]":"=r"(ret));    break;
 
         default:
             break;
@@ -1076,70 +1013,38 @@ uint64_t get_fpn_as_double(int fpn) {
 void set_fpn_as_single(int fpn, uint32_t value) {
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov v0.s[0], %w0"::"r"(value));
-            break;
-
-        case 1:
-            __asm__ volatile("mov v1.s[0], %w0"::"r"(value));
-            break;
-
-        case 2:
-            __asm__ volatile("mov v2.s[0], %w0"::"r"(value));
-            break;
-
-        case 3:
-            __asm__ volatile("mov v3.s[0], %w0"::"r"(value));
-            break;
-
-        case 4:
-            __asm__ volatile("mov v4.s[0], %w0"::"r"(value));
-            break;
-
-        case 5:
-            __asm__ volatile("mov v5.s[0], %w0"::"r"(value));
-            break;
-
-        case 6:
-            __asm__ volatile("mov v6.s[0], %w0"::"r"(value));
-            break;
-
-        case 7:
-            __asm__ volatile("mov v7.s[0], %w0"::"r"(value));
-            break;
-
-        case 8:
-            __asm__ volatile("mov v8.s[0], %w0"::"r"(value));
-            break;
-
-        case 9:
-            __asm__ volatile("mov v9.s[0], %w0"::"r"(value));
-            break;
-
-        case 10:
-            __asm__ volatile("mov v10.s[0], %w0"::"r"(value));
-            break;
-
-        case 11:
-            __asm__ volatile("mov v11.s[0], %w0"::"r"(value));
-            break;
-
-        case 12:
-            __asm__ volatile("mov v12.s[0], %w0"::"r"(value));
-            break;
-
-        case 13:
-            __asm__ volatile("mov v13.s[0], %w0"::"r"(value));
-            break;
-
-        case 14:
-            __asm__ volatile("mov v14.s[0], %w0"::"r"(value));
-            break;
-
-        case 15:
-            __asm__ volatile("mov v15.s[0], %w0"::"r"(value));
-            break;
-
+        case 0:  __asm__ volatile("mov  v0.s[0], %w0"::"r"(value)); break;
+        case 1:  __asm__ volatile("mov  v1.s[0], %w0"::"r"(value)); break;
+        case 2:  __asm__ volatile("mov  v2.s[0], %w0"::"r"(value)); break;
+        case 3:  __asm__ volatile("mov  v3.s[0], %w0"::"r"(value)); break;
+        case 4:  __asm__ volatile("mov  v4.s[0], %w0"::"r"(value)); break;
+        case 5:  __asm__ volatile("mov  v5.s[0], %w0"::"r"(value)); break;
+        case 6:  __asm__ volatile("mov  v6.s[0], %w0"::"r"(value)); break;
+        case 7:  __asm__ volatile("mov  v7.s[0], %w0"::"r"(value)); break;
+        case 8:  __asm__ volatile("mov  v8.s[0], %w0"::"r"(value)); break;
+        case 9:  __asm__ volatile("mov  v9.s[0], %w0"::"r"(value)); break;
+        case 10: __asm__ volatile("mov v10.s[0], %w0"::"r"(value)); break;
+        case 11: __asm__ volatile("mov v11.s[0], %w0"::"r"(value)); break;
+        case 12: __asm__ volatile("mov v12.s[0], %w0"::"r"(value)); break;
+        case 13: __asm__ volatile("mov v13.s[0], %w0"::"r"(value)); break;
+        case 14: __asm__ volatile("mov v14.s[0], %w0"::"r"(value)); break;
+        case 15: __asm__ volatile("mov v15.s[0], %w0"::"r"(value)); break;
+        case 16: __asm__ volatile("mov v16.s[0], %w0"::"r"(value)); break;
+        case 17: __asm__ volatile("mov v17.s[0], %w0"::"r"(value)); break;
+        case 18: __asm__ volatile("mov v18.s[0], %w0"::"r"(value)); break;
+        case 19: __asm__ volatile("mov v19.s[0], %w0"::"r"(value)); break;
+        case 20: __asm__ volatile("mov v20.s[0], %w0"::"r"(value)); break;
+        case 21: __asm__ volatile("mov v21.s[0], %w0"::"r"(value)); break;
+        case 22: __asm__ volatile("mov v22.s[0], %w0"::"r"(value)); break;
+        case 23: __asm__ volatile("mov v23.s[0], %w0"::"r"(value)); break;
+        case 24: __asm__ volatile("mov v24.s[0], %w0"::"r"(value)); break;
+        case 25: __asm__ volatile("mov v25.s[0], %w0"::"r"(value)); break;
+        case 26: __asm__ volatile("mov v26.s[0], %w0"::"r"(value)); break;
+        case 27: __asm__ volatile("mov v27.s[0], %w0"::"r"(value)); break;
+        case 28: __asm__ volatile("mov v28.s[0], %w0"::"r"(value)); break;
+        case 29: __asm__ volatile("mov v29.s[0], %w0"::"r"(value)); break;
+        case 30: __asm__ volatile("mov v30.s[0], %w0"::"r"(value)); break;
+        case 31: __asm__ volatile("mov v31.s[0], %w0"::"r"(value)); break;
         default:
             break;
     }
@@ -1148,70 +1053,38 @@ void set_fpn_as_single(int fpn, uint32_t value) {
 void set_fpn_as_double(int fpn, uint64_t value) {
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov v0.d[0], %0"::"r"(value));
-            break;
-
-        case 1:
-            __asm__ volatile("mov v1.d[0], %0"::"r"(value));
-            break;
-
-        case 2:
-            __asm__ volatile("mov v2.d[0], %0"::"r"(value));
-            break;
-
-        case 3:
-            __asm__ volatile("mov v3.d[0], %0"::"r"(value));
-            break;
-
-        case 4:
-            __asm__ volatile("mov v4.d[0], %0"::"r"(value));
-            break;
-
-        case 5:
-            __asm__ volatile("mov v5.d[0], %0"::"r"(value));
-            break;
-
-        case 6:
-            __asm__ volatile("mov v6.d[0], %0"::"r"(value));
-            break;
-
-        case 7:
-            __asm__ volatile("mov v7.d[0], %0"::"r"(value));
-            break;
-
-        case 8:
-            __asm__ volatile("mov v8.d[0], %0"::"r"(value));
-            break;
-
-        case 9:
-            __asm__ volatile("mov v9.d[0], %0"::"r"(value));
-            break;
-
-        case 10:
-            __asm__ volatile("mov v10.d[0], %0"::"r"(value));
-            break;
-
-        case 11:
-            __asm__ volatile("mov v11.d[0], %0"::"r"(value));
-            break;
-
-        case 12:
-            __asm__ volatile("mov v12.d[0], %0"::"r"(value));
-            break;
-
-        case 13:
-            __asm__ volatile("mov v13.d[0], %0"::"r"(value));
-            break;
-
-        case 14:
-            __asm__ volatile("mov v14.d[0], %0"::"r"(value));
-            break;
-
-        case 15:
-            __asm__ volatile("mov v15.d[0], %0"::"r"(value));
-            break;
-
+        case 0:  __asm__ volatile("mov  v0.d[0], %0"::"r"(value));  break;
+        case 1:  __asm__ volatile("mov  v1.d[0], %0"::"r"(value));  break;
+        case 2:  __asm__ volatile("mov  v2.d[0], %0"::"r"(value));  break;
+        case 3:  __asm__ volatile("mov  v3.d[0], %0"::"r"(value));  break;
+        case 4:  __asm__ volatile("mov  v4.d[0], %0"::"r"(value));  break;
+        case 5:  __asm__ volatile("mov  v5.d[0], %0"::"r"(value));  break;
+        case 6:  __asm__ volatile("mov  v6.d[0], %0"::"r"(value));  break;
+        case 7:  __asm__ volatile("mov  v7.d[0], %0"::"r"(value));  break;
+        case 8:  __asm__ volatile("mov  v8.d[0], %0"::"r"(value));  break;
+        case 9:  __asm__ volatile("mov  v9.d[0], %0"::"r"(value));  break;
+        case 10: __asm__ volatile("mov v10.d[0], %0"::"r"(value));  break;
+        case 11: __asm__ volatile("mov v11.d[0], %0"::"r"(value));  break;
+        case 12: __asm__ volatile("mov v12.d[0], %0"::"r"(value));  break;
+        case 13: __asm__ volatile("mov v13.d[0], %0"::"r"(value));  break;
+        case 14: __asm__ volatile("mov v14.d[0], %0"::"r"(value));  break;
+        case 15: __asm__ volatile("mov v15.d[0], %0"::"r"(value));  break;
+        case 16: __asm__ volatile("mov v16.d[0], %0"::"r"(value));  break;
+        case 17: __asm__ volatile("mov v17.d[0], %0"::"r"(value));  break;
+        case 18: __asm__ volatile("mov v18.d[0], %0"::"r"(value));  break;
+        case 19: __asm__ volatile("mov v19.d[0], %0"::"r"(value));  break;
+        case 20: __asm__ volatile("mov v20.d[0], %0"::"r"(value));  break;
+        case 21: __asm__ volatile("mov v21.d[0], %0"::"r"(value));  break;
+        case 22: __asm__ volatile("mov v22.d[0], %0"::"r"(value));  break;
+        case 23: __asm__ volatile("mov v23.d[0], %0"::"r"(value));  break;
+        case 24: __asm__ volatile("mov v24.d[0], %0"::"r"(value));  break;
+        case 25: __asm__ volatile("mov v25.d[0], %0"::"r"(value));  break;
+        case 26: __asm__ volatile("mov v26.d[0], %0"::"r"(value));  break;
+        case 27: __asm__ volatile("mov v27.d[0], %0"::"r"(value));  break;
+        case 28: __asm__ volatile("mov v28.d[0], %0"::"r"(value));  break;
+        case 29: __asm__ volatile("mov v29.d[0], %0"::"r"(value));  break;
+        case 30: __asm__ volatile("mov v30.d[0], %0"::"r"(value));  break;
+        case 31: __asm__ volatile("mov v31.d[0], %0"::"r"(value));  break;
         default:
             break;
     }
