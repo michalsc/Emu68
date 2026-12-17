@@ -576,7 +576,7 @@ int orx(PPCTranslatorContext* tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
 
-    if (rs == 27 && ra == 27 && rb == 27) {
+    if (!update_cr && rs == 27 && ra == 27 && rb == 27) {
         tc->emit(yield());
         tc->advancePC(4);
         return 1;
