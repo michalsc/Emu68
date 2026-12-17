@@ -460,6 +460,19 @@ void secondary_boot(void)
         InitPPC();
     }
 
+#if defined(PISTORM_CLASSIC) && PISTORM_WRITE_BUFFER
+    /*
+        Write buffer core: core 3 without the PPC, otherwise core 1 if the async log
+        does not use it. With neither free, the write buffer stays off and all writes
+        go directly to the bus. wb_init() allocates from the shared heap, so it runs
+        while boot_lock is held.
+    */
+    int wb_core = (cpu_id == 3 && !globals.ppc_enable) ||
+                  (cpu_id == 1 && globals.ppc_enable && !async_log);
+    if (wb_core)
+        wb_init();
+#endif
+
     __atomic_clear(&boot_lock, __ATOMIC_RELEASE);
 
     if (cpu_id == 3 && globals.ppc_enable) {
@@ -477,6 +490,11 @@ void secondary_boot(void)
     {
         ps_housekeeper();
     }
+
+#if defined(PISTORM_CLASSIC) && PISTORM_WRITE_BUFFER
+    if (wb_core)
+        wb_task();
+#endif
 #else
     (void)async_log;
 #endif

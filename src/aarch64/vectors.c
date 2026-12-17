@@ -318,6 +318,7 @@ static int getOPsize(uint32_t opcode)
 #ifdef PISTORM_ANY_MODEL
 
 #include "ps_protocol.h"
+#include "ps_bus_lock.h"
 
 #include <boards.h>
 
@@ -392,7 +393,7 @@ static inline uint32_t get_core_id(void)
         return mpidr & 0xff;
 }
 
-int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
+static int SYSWriteValToAddr_unlocked(uint64_t value, uint64_t value2, int size, uint64_t far)
 {
     D(kprintf("[JIT:SYS] SYSWriteValToAddr(0x%x, %d, %p)\n", value, size, far));
 
@@ -573,7 +574,7 @@ int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
     return 1;
 }
 
-int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far)
+static int SYSReadValFromAddr_unlocked(uint64_t *value, uint64_t *value2, int size, uint64_t far)
 {  
     D(kprintf("[JIT:SYS] SYSReadValFromAddr(%d, %p)\n", size, far));
 
@@ -778,6 +779,34 @@ int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far
     } 
 
     return 1;
+}
+
+
+/* Amiga bus lock, shared by the m68k and PPC cores (see ps_bus_lock.h) */
+struct ps_bus_ticket ps_bus;
+
+int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
+{
+    if (likely(!globals.ppc_enable))
+        return SYSWriteValToAddr_unlocked(value, value2, size, far);
+
+    ps_bus_lock();
+    int ret = SYSWriteValToAddr_unlocked(value, value2, size, far);
+    ps_bus_unlock();
+
+    return ret;
+}
+
+int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far)
+{
+    if (likely(!globals.ppc_enable))
+        return SYSReadValFromAddr_unlocked(value, value2, size, far);
+
+    ps_bus_lock();
+    int ret = SYSReadValFromAddr_unlocked(value, value2, size, far);
+    ps_bus_unlock();
+
+    return ret;
 }
 
 #else

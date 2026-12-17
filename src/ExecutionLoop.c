@@ -19,6 +19,7 @@
 #ifdef PISTORM_CLASSIC
 #define PS_PROTOCOL_IMPL
 #include "pistorm/ps_protocol.h"
+#include "ps_bus_lock.h"
 #endif
 
 register uint64_t (*ARMCode)() __asm__("x12");
@@ -473,6 +474,17 @@ void ProcessIRQ(struct M68KState *ctx)
         {
             int ipl_level;
 
+#ifdef PISTORM_CLASSIC
+            /*
+                The status register read is a bus access. With the PPC enabled, serialise
+                it with the PPC core first (ps_bus), then with the write buffer core
+                (bus_lock). This order matters: the PPC core waits for the write buffer
+                to drain while holding ps_bus, so bus_lock must never be held while
+                waiting for ps_bus.
+            */
+            if (unlikely(globals.ppc_enable))
+                ps_bus_lock();
+#endif
 #if PISTORM_WRITE_BUFFER
             while(__atomic_test_and_set(&bus_lock, __ATOMIC_ACQUIRE)) { __asm__ volatile("yield"); }
 #endif
@@ -482,6 +494,11 @@ void ProcessIRQ(struct M68KState *ctx)
 #if PISTORM_WRITE_BUFFER
             __atomic_clear(&bus_lock, __ATOMIC_RELEASE);
 #endif
+#ifdef PISTORM_CLASSIC
+            if (unlikely(globals.ppc_enable))
+                ps_bus_unlock();
+#endif
+
             /* Obtained IPL level higher than until now detected? */
             if (ipl_level > level)
             {
