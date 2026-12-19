@@ -18,6 +18,10 @@ extern "C" {
 
 static inline __attribute__((always_inline)) void DuffCopy(uint32_t * to, const uint32_t * from, uint32_t count)
 {
+    /* With count == 0 the loop below would copy one word and then wrap n around */
+    if (count == 0)
+        return;
+
     uint32_t n = (count + 7) / 8;
     switch (count % 8) {
     case 0: do { *to++ = *from++; // Fallthrough
