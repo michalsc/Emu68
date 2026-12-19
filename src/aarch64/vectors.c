@@ -889,7 +889,7 @@ int SYSValidateUnit(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr,
     uintptr_t unit_far = corrected_far & ~0x0000001000000000;   // Clear the executable region bit
 
     /* Adjust far of the M68KTranslationUnit */
-    unit_far = unit_far - __builtin_offsetof(struct M68KTranslationUnit, mt_ARMCode);
+    unit_far = unit_far - __builtin_offsetof(struct M68KTranslationUnit, mt_HostCode);
 
     unit = (void*)unit_far;
 
@@ -900,7 +900,7 @@ int SYSValidateUnit(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr,
 
     if (unit)
     {
-        unit->mt_ARMEntryPoint = (void*)corrected_far;
+        unit->mt_HostEntryPoint = (void*)corrected_far;
         elr = corrected_far;
         __asm__ volatile("msr ELR_EL1, %0"::"r"(elr));
         return 1;
@@ -912,7 +912,7 @@ int SYSValidateUnit(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr,
         if (unit)
         {
             // Put simple return function to elr
-            __asm__ volatile("msr ELR_EL1, %0"::"r"(unit->mt_ARMEntryPoint));
+            __asm__ volatile("msr ELR_EL1, %0"::"r"(unit->mt_HostEntryPoint));
 
             // Avoid short loop path by invalidating the "last m68k PC" counter. That should trigger full search and translation
             __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));

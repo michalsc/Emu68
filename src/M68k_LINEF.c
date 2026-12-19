@@ -1915,10 +1915,10 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                 {
                     // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                     // verify block checksum and eventually discard it
-                    uintptr_t e = (uintptr_t)u->mt_ARMEntryPoint;
+                    uintptr_t e = (uintptr_t)u->mt_HostEntryPoint;
                     e &= 0x00ffffffffffffffULL;
                     e |= 0xaa00000000000000ULL;
-                    u->mt_ARMEntryPoint = (void*)e;
+                    u->mt_HostEntryPoint = (void*)e;
                 }
                 else
                 {
@@ -1949,10 +1949,10 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                 {
                     // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                     // verify block checksum and eventually discard it
-                    uintptr_t e = (uintptr_t)u->mt_ARMEntryPoint;
+                    uintptr_t e = (uintptr_t)u->mt_HostEntryPoint;
                     e &= 0x00ffffffffffffffULL;
                     e |= 0xaa00000000000000ULL;
-                    u->mt_ARMEntryPoint = (void*)e;
+                    u->mt_HostEntryPoint = (void*)e;
                 }
                 else
                 {
@@ -1974,7 +1974,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                     ForeachNode(&LRU, n)
                     {
                         uintptr_t uptr = ((uintptr_t)n - __builtin_offsetof(struct M68KTranslationUnit, mt_LRUNode));
-                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_ARMEntryPoint);
+                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_HostEntryPoint);
 
                         // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                         // verify block checksum and eventually discard it
@@ -2001,7 +2001,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                     ForeachNode(&LRU, n)
                     {
                         uintptr_t uptr = ((uintptr_t)n - __builtin_offsetof(struct M68KTranslationUnit, mt_LRUNode));
-                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_ARMEntryPoint);
+                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_HostEntryPoint);
 
                         // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                         // verify block checksum and eventually discard it
