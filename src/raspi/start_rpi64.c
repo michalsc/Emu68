@@ -214,6 +214,10 @@ void put_char(uint8_t c)
 {
     if (framebuffer && pitch)
     {
+        /* Glyph cell: rows text_y*16+5 .. +15, pixels 4+text_x*8 .. +7. Drop anything outside the framebuffer. */
+        if (c >= 32 && ((text_y * 16 + 5 + 16) > fb_height || (4 + text_x * 8 + 8) > fb_width))
+            return;
+
         uint16_t *pos_in_image = (uint16_t*)((uintptr_t)framebuffer + (text_y * 16 + 5)* pitch);
         pos_in_image += 4 + text_x * 8;
 
@@ -250,6 +254,22 @@ static void __putc(void *data, char c)
     if (c != 0) {
         put_char(c);
     }
+}
+
+/* Height of an RLE logo, read from its header: width and height are 7-bit varints (bit 7 = more), as in rle_decode() */
+static uint32_t rle_logo_height(const uint8_t *logo_rle)
+{
+    uint32_t h = 0;
+
+    while (*logo_rle++ & 0x80);
+
+    while (1) {
+        h = (h << 7) | (*logo_rle & 0x7f);
+        if ((*logo_rle++ & 0x80) == 0)
+            break;
+    }
+
+    return h;
 }
 
 struct EmuLogo *rle_decode(uint8_t *logo_rle, uint32_t length)
@@ -1254,13 +1274,16 @@ void platform_report_stealth()
 
         /* Get the logo height for stealth mode. Assume PiStorm */
         uint32_t logo_h = 10;
-        logo_h += (logo_emu68[2] << 8) + logo_emu68[3];
-        logo_h += logo_pistorm[2] << 8 | logo_pistorm[3];
+        logo_h += rle_logo_height(logo_emu68);
+        logo_h += rle_logo_height(logo_pistorm);
 
         uint32_t start_y = (sz.height + logo_h) / 2;
         
-        text_y = start_y / 16;
+        /* start_y is the bottom edge of the logo block; round up so the text row starts below it */
+        text_y = (start_y + 15) / 16;
         text_x = (sz.width - 20 * 8) / 16;
+
+        kprintf("[BOOT] Stealth text at column %d, row %d (logo_h %d, display %dx%d)\n", text_x, text_y, logo_h, sz.width, sz.height);
 
         kprintf_pc(__putc, NULL, "!!! STEALTH MODE !!!");
 
