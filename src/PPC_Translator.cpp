@@ -1991,7 +1991,8 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     unit->ptu_ARMEntryPoint = (void *)((uintptr_t)unit->ptu_ARMEntryPoint | 0x0000001000000000ULL);
 
     /* Copy the code to the new location */
-    DuffCopy(&unit->ptu_ARMCode[0], local_translator.tc_CodeStart, line_length/4);
+    /* Both buffers are 64-byte aligned and unit_length is rounded up to 64 bytes */
+    CopyAligned64(&unit->ptu_ARMCode[0], local_translator.tc_CodeStart, line_length);
 
     /* The code is ready, so flush the caches*/
     arm_flush_cache((uintptr_t)&unit->ptu_ARMCode, line_length);
