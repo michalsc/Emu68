@@ -44,6 +44,51 @@ struct List ICache[EMU68_HASHSIZE];
 struct List LRU;
 static struct M68KLocalState *local_state;
 
+/*
+    Scratch buffer for code generation. The translator always writes here. Once translation is
+    complete, the translation unit is allocated with its exact size and the code is copied into it.
+    This works because the generated code is position independent: branches within the unit are
+    pc-relative and calls to helpers load absolute addresses.
+
+    Nothing may move during translation, since emitters keep pointers into the buffer (fixups,
+    chain slots, exit blocks).
+*/
+#define JIT_SCRATCH_SIZE        (256 * 1024)
+/* Stop fetching further m68k instructions when less than this is left in the scratch buffer */
+#define JIT_SCRATCH_RESERVE     (16 * 1024)
+/* If a translation was stopped by the reserve, grow the buffer by this step for the next one, up to the maximum */
+#define JIT_SCRATCH_STEP        (64 * 1024)
+#define JIT_SCRATCH_MAX         (1024 * 1024)
+static uint32_t *jit_scratch;
+static uint32_t jit_scratch_size;
+static int jit_scratch_exhausted;
+
+/*
+    Replace the scratch buffer with a larger one. Only called between translations, when nothing
+    points into the buffer. The old contents are not needed, so no copy is made. If the allocation
+    fails, the old buffer stays in use.
+*/
+static void M68k_GrowScratch(void)
+{
+    if (jit_scratch_size >= JIT_SCRATCH_MAX)
+        return;
+
+    uint32_t new_size = jit_scratch_size + JIT_SCRATCH_STEP;
+    uint32_t *new_scratch = tlsf_malloc_aligned(tlsf, new_size, 64);
+
+    if (new_scratch == NULL)
+    {
+        kprintf("[ICache] Could not grow JIT scratch buffer to %d kB\n", new_size / 1024);
+        return;
+    }
+
+    tlsf_free(tlsf, jit_scratch);
+    jit_scratch = new_scratch;
+    jit_scratch_size = new_size;
+
+    kprintf("[ICache] JIT scratch buffer grown to %d kB at %p\n", jit_scratch_size / 1024, jit_scratch);
+}
+
 int32_t _pc_rel = 0;
 
 void EMIT_GetOffsetPC(struct TranslatorContext *ctx, int8_t *offset)
@@ -395,11 +440,11 @@ struct DisasmOut {
     uint32_t do_ArmCount;
 } disasm_items[512], *disasm_ptr;
 
-static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_start, uint32_t *arm_end)
+static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
 {
     struct List exitList;
-    m68k_entry_point = M68kCodePtr;
-    uintptr_t hash = (uintptr_t)M68kCodePtr;
+    m68k_entry_point = ctx->tc_M68kCodeStart;
+    uintptr_t hash = (uintptr_t)ctx->tc_M68kCodeStart;
     int var_EMU68_MAX_LOOP_COUNT = (__m68k_state->JIT_CONTROL >> JCCB_LOOP_COUNT) & JCCB_LOOP_COUNT_MASK;
     if (var_EMU68_MAX_LOOP_COUNT == 0)
         var_EMU68_MAX_LOOP_COUNT = JCCB_LOOP_COUNT_MASK + 1;
@@ -407,14 +452,9 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
     if (var_EMU68_M68K_INSN_DEPTH == 0)
         var_EMU68_M68K_INSN_DEPTH = JCCB_INSN_DEPTH_MASK + 1;
 
-    struct TranslatorContext ctx;
-
-    ctx.tc_CodePtr = arm_start;
-    ctx.tc_CodeStart = arm_start;
-    ctx.tc_CodeEnd = arm_end;
-    ctx.tc_OrigM68kCodePtr = M68kCodePtr;
-    ctx.tc_M68kCodePtr = M68kCodePtr;
-    ctx.tc_M68kCodeStart = M68kCodePtr;
+    ctx->tc_CodePtr = ctx->tc_CodeStart;
+    ctx->tc_OrigM68kCodePtr = ctx->tc_M68kCodeStart;
+    ctx->tc_M68kCodePtr = ctx->tc_M68kCodeStart;
 
     uint16_t *last_rev_jump = (uint16_t *)0xffffffff;
 
@@ -430,7 +470,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
     int debug = 0;
     int disasm = 0;
 
-    if ((uint32_t)(uintptr_t)M68kCodePtr >= globals.debug_range_min && (uint32_t)(uintptr_t)M68kCodePtr <= globals.debug_range_max) {
+    if ((uint32_t)(uintptr_t)ctx->tc_M68kCodePtr >= globals.debug_range_min && (uint32_t)(uintptr_t)ctx->tc_M68kCodePtr <= globals.debug_range_max) {
         debug = globalDebug();
         disasm = globalDisasm();
     }
@@ -445,7 +485,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
     if (debug) {
         uint32_t hash_calc = (hash >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
-        kprintf("[ICache] Creating new translation unit with hash %04x (m68k code @ %p)\n", hash_calc, (void*)M68kCodePtr);
+        kprintf("[ICache] Creating new translation unit with hash %04x (m68k code @ %p)\n", hash_calc, (void*)ctx->tc_M68kCodePtr);
         if (debug > 1)
             M68K_PrintContext(__m68k_state);
     }
@@ -463,9 +503,10 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
     RA_ClearChangedMask();
 
-    prologue_size = ctx.tc_CodePtr - ctx.tc_CodeStart;
+    prologue_size = ctx->tc_CodePtr - ctx->tc_CodeStart;
 
     int break_loop = FALSE;
+    uint32_t pending_exit_words = 0;
     int inner_loop = FALSE;
     int soft_break = FALSE;
     int max_rev_jumps = 0;
@@ -473,22 +514,23 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
     int inner_loop_length = 0;
     int inner_loop_limit = 0;
 
-    m68k_low = ctx.tc_M68kCodePtr;
-    m68k_high = ctx.tc_M68kCodePtr + 2;
+    m68k_low = ctx->tc_M68kCodePtr;
+    m68k_high = ctx->tc_M68kCodePtr + 2;
 
-    while (break_loop == FALSE && soft_break == FALSE && insn_count < var_EMU68_M68K_INSN_DEPTH)
+    while (break_loop == FALSE && soft_break == FALSE && insn_count < var_EMU68_M68K_INSN_DEPTH &&
+           (intptr_t)(ctx->tc_CodeEnd - ctx->tc_CodePtr) - (intptr_t)pending_exit_words > JIT_SCRATCH_RESERVE / 4)
     {
         uint16_t insn_consumed;
-        uint16_t * const in_code = ctx.tc_M68kCodePtr;
-        uint32_t * const out_code = ctx.tc_CodePtr;
+        uint16_t * const in_code = ctx->tc_M68kCodePtr;
+        uint32_t * const out_code = ctx->tc_CodePtr;
 
-        if (insn_count && ((uintptr_t)ctx.tc_M68kCodePtr < (uintptr_t)local_state[insn_count-1].mls_M68kPtr))
+        if (insn_count && ((uintptr_t)ctx->tc_M68kCodePtr < (uintptr_t)local_state[insn_count-1].mls_M68kPtr))
         {
             int found = -1;
 
             for (int i=insn_count - 1; i >= 0; --i)
             {
-                if (local_state[i].mls_M68kPtr == ctx.tc_M68kCodePtr)
+                if (local_state[i].mls_M68kPtr == ctx->tc_M68kCodePtr)
                 {
                     found = i;
                     break;
@@ -504,43 +546,43 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             }
         }
 
-        local_state[insn_count].mls_ARMOffset = ctx.tc_CodePtr - ctx.tc_CodeStart;
-        local_state[insn_count].mls_M68kPtr = ctx.tc_M68kCodePtr;
+        local_state[insn_count].mls_ARMOffset = ctx->tc_CodePtr - ctx->tc_CodeStart;
+        local_state[insn_count].mls_M68kPtr = ctx->tc_M68kCodePtr;
         local_state[insn_count].mls_PCRel = _pc_rel;
 
-        insn_consumed = EmitINSN(&ctx);
+        insn_consumed = EmitINSN(ctx);
 
-        if (ctx.tc_M68kCodePtr < m68k_low)
-            m68k_low = ctx.tc_M68kCodePtr;
-        if (ctx.tc_M68kCodePtr > m68k_high)
-            m68k_high = ctx.tc_M68kCodePtr;
+        if (ctx->tc_M68kCodePtr < m68k_low)
+            m68k_low = ctx->tc_M68kCodePtr;
+        if (ctx->tc_M68kCodePtr > m68k_high)
+            m68k_high = ctx->tc_M68kCodePtr;
 
         insn_count+=insn_consumed;
-        if (ctx.tc_CodePtr[-1] == INSN_TO_LE(0xfffffff0))
+        if (ctx->tc_CodePtr[-1] == INSN_TO_LE(0xfffffff0))
         {
             lr_is_saved = 1;
-            ctx.tc_CodePtr--;
+            ctx->tc_CodePtr--;
         }
-        if (ctx.tc_CodePtr[-1] == INSN_TO_LE(MARKER_STOP))
+        if (ctx->tc_CodePtr[-1] == INSN_TO_LE(MARKER_STOP))
         {
-            ctx.tc_CodePtr--;
+            ctx->tc_CodePtr--;
             break_loop = TRUE;
         }
-        if (ctx.tc_CodePtr[-1] == INSN_TO_LE(MARKER_BREAK))
+        if (ctx->tc_CodePtr[-1] == INSN_TO_LE(MARKER_BREAK))
         {
-            ctx.tc_CodePtr--;
+            ctx->tc_CodePtr--;
             soft_break = TRUE;
         }
-        if (ctx.tc_CodePtr[-1] == INSN_TO_LE(MARKER_EXIT_BLOCK))
+        if (ctx->tc_CodePtr[-1] == INSN_TO_LE(MARKER_EXIT_BLOCK))
         {
             struct ExitBlock *eb;
             
-            ctx.tc_CodePtr -= 5;
+            ctx->tc_CodePtr -= 5;
             
-            bool inner_loop = ctx.tc_CodePtr[3];
-            uint32_t insn_count = ctx.tc_CodePtr[2];
-            uint32_t fixup_type = ctx.tc_CodePtr[1];
-            uint32_t fixup_target = ctx.tc_CodePtr[0];
+            bool inner_loop = ctx->tc_CodePtr[3];
+            uint32_t insn_count = ctx->tc_CodePtr[2];
+            uint32_t fixup_type = ctx->tc_CodePtr[1];
+            uint32_t fixup_target = ctx->tc_CodePtr[0];
 
             eb = tlsf_malloc(tlsf, sizeof(struct ExitBlock) + 4 * insn_count);
 
@@ -548,28 +590,29 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             eb->eb_InstructionCount = insn_count;
             eb->eb_LoopFixup = inner_loop;
             eb->eb_FixupType = fixup_type;
-            eb->eb_FixupLocation = ctx.tc_CodePtr - fixup_target;
+            eb->eb_FixupLocation = ctx->tc_CodePtr - fixup_target;
 
-            ctx.tc_CodePtr -= insn_count;
+            ctx->tc_CodePtr -= insn_count;
 
             for (unsigned i=0; i < insn_count; i++) {
-                eb->eb_ARMCode[i] = ctx.tc_CodePtr[i];
+                eb->eb_ARMCode[i] = ctx->tc_CodePtr[i];
             }
 
             ADDTAIL(&exitList, &eb->eb_Node);
+            pending_exit_words += insn_count;
         }
-        if (ctx.tc_CodePtr[-1] == INSN_TO_LE(MARKER_DOUBLE_EXIT))
+        if (ctx->tc_CodePtr[-1] == INSN_TO_LE(MARKER_DOUBLE_EXIT))
         {
             struct DoubleExitBlock *eb;
 
-            ctx.tc_CodePtr -= 7;
+            ctx->tc_CodePtr -= 7;
 
-            bool inner_loop = ctx.tc_CodePtr[5];
-            uint32_t insn_count = ctx.tc_CodePtr[4];
-            uint32_t fixup2_type = ctx.tc_CodePtr[3];
-            uint32_t fixup2_target = ctx.tc_CodePtr[2];
-            uint32_t fixup1_type = ctx.tc_CodePtr[1];
-            uint32_t fixup1_target = ctx.tc_CodePtr[0];
+            bool inner_loop = ctx->tc_CodePtr[5];
+            uint32_t insn_count = ctx->tc_CodePtr[4];
+            uint32_t fixup2_type = ctx->tc_CodePtr[3];
+            uint32_t fixup2_target = ctx->tc_CodePtr[2];
+            uint32_t fixup1_type = ctx->tc_CodePtr[1];
+            uint32_t fixup1_target = ctx->tc_CodePtr[0];
 
             eb = tlsf_malloc(tlsf, sizeof(struct DoubleExitBlock) + 4 * insn_count);
 
@@ -577,45 +620,46 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             eb->eb_InstructionCount = insn_count;
             eb->eb_LoopFixup = inner_loop;
             eb->eb_Fixup1Type = fixup1_type;
-            eb->eb_Fixup1Location = ctx.tc_CodePtr - fixup1_target;
+            eb->eb_Fixup1Location = ctx->tc_CodePtr - fixup1_target;
             eb->eb_Fixup2Type = fixup2_type;
-            eb->eb_Fixup2Location = ctx.tc_CodePtr - fixup2_target;
+            eb->eb_Fixup2Location = ctx->tc_CodePtr - fixup2_target;
 
-            ctx.tc_CodePtr -= insn_count;
+            ctx->tc_CodePtr -= insn_count;
 
             for (unsigned i = 0; i < insn_count; i++)
             {
-                eb->eb_ARMCode[i] = ctx.tc_CodePtr[i];
+                eb->eb_ARMCode[i] = ctx->tc_CodePtr[i];
             }
 
             ADDTAIL(&exitList, &eb->eb_Node);
+            pending_exit_words += insn_count;
         }
-        if (ctx.tc_CodePtr[-1] == INSN_TO_LE(0xfffffffe))
+        if (ctx->tc_CodePtr[-1] == INSN_TO_LE(0xfffffffe))
         {
             uint32_t *tmpptr;
             uint32_t *branch_mod[10];
             uint32_t branch_cnt;
             int local_branch_done = 0;
-            ctx.tc_CodePtr--;
-            ctx.tc_CodePtr--;  /* Remove branch target (unused!) */
-            branch_cnt = *--ctx.tc_CodePtr;
+            ctx->tc_CodePtr--;
+            ctx->tc_CodePtr--;  /* Remove branch target (unused!) */
+            branch_cnt = *--ctx->tc_CodePtr;
 
             for (unsigned i=0; i < branch_cnt; i++)
             {
-                uintptr_t ptr = *(uint32_t *)--ctx.tc_CodePtr;
-                ptr |= (uintptr_t)ctx.tc_CodePtr & 0xffffffff00000000;
+                uintptr_t ptr = *(uint32_t *)--ctx->tc_CodePtr;
+                ptr |= (uintptr_t)ctx->tc_CodePtr & 0xffffffff00000000;
                 branch_mod[i] = (uint32_t *)ptr;
             }
 
-            tmpptr = ctx.tc_CodePtr;
+            tmpptr = ctx->tc_CodePtr;
 
             conditionals_count++;
 
             if (!local_branch_done)
             {
-                EMIT_LocalExitNoLoop(&ctx, 0);
+                EMIT_LocalExitNoLoop(ctx, 0);
             }
-            int distance = ctx.tc_CodePtr - tmpptr;
+            int distance = ctx->tc_CodePtr - tmpptr;
 
             for (unsigned i=0; i < branch_cnt; i++) {
                 //kprintf("[ICache] Branch modification at %p : distance increase by %d\n", (void*) branch_mod[i], distance);
@@ -628,24 +672,24 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             disasm_ptr->do_M68kAddr = in_code;
             disasm_ptr->do_ArmAddr = out_code;
             disasm_ptr->do_M68kCount = insn_consumed;
-            disasm_ptr->do_ArmCount = ctx.tc_CodePtr - out_code;
+            disasm_ptr->do_ArmCount = ctx->tc_CodePtr - out_code;
             disasm_ptr++;
         }
 
-        if (in_code > ctx.tc_M68kCodePtr)
+        if (in_code > ctx->tc_M68kCodePtr)
         {
-            if (last_rev_jump == ctx.tc_M68kCodePtr) {
+            if (last_rev_jump == ctx->tc_M68kCodePtr) {
                 if (--max_rev_jumps == 0) {
                     break;
                 }
             }
             else {
-                last_rev_jump = ctx.tc_M68kCodePtr;
+                last_rev_jump = ctx->tc_M68kCodePtr;
                 max_rev_jumps = var_EMU68_MAX_LOOP_COUNT - 1;
             }
         }
 
-        if (!break_loop && (ctx.tc_OrigM68kCodePtr == ctx.tc_M68kCodePtr))
+        if (!break_loop && (ctx->tc_OrigM68kCodePtr == ctx->tc_M68kCodePtr))
         {
             inner_loop = TRUE;
 
@@ -665,67 +709,71 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
         }
     }
 
-    if (ctx.tc_OrigM68kCodePtr != ctx.tc_M68kCodePtr) inner_loop = FALSE;
+    /* Translation was cut short by the scratch reserve? Let the caller grow the buffer for next time */
+    if ((intptr_t)(ctx->tc_CodeEnd - ctx->tc_CodePtr) - (intptr_t)pending_exit_words <= JIT_SCRATCH_RESERVE / 4)
+        jit_scratch_exhausted = 1;
 
-    uint32_t *out_code = ctx.tc_CodePtr;
-    uint32_t *tmpptr = ctx.tc_CodePtr;
+    if (ctx->tc_OrigM68kCodePtr != ctx->tc_M68kCodePtr) inner_loop = FALSE;
 
-#if EMU68_INSN_COUNTER
-    EMIT(&ctx, mov_simd_to_reg(0, CTX_INSN_COUNT));
-#endif
-    RA_FlushFPURegs(&ctx);
-    RA_FlushM68kRegs(&ctx);
-
-    EMIT_FlushPC(&ctx);
-    RA_FlushCC(&ctx);
-    RA_FlushFPCR(&ctx);
-    RA_FlushFPSR(&ctx);
+    uint32_t *out_code = ctx->tc_CodePtr;
+    uint32_t *tmpptr = ctx->tc_CodePtr;
 
 #if EMU68_INSN_COUNTER
-    EMIT(&ctx, add64_immed(0, 0, insn_count & 0xfff));
+    EMIT(ctx, mov_simd_to_reg(0, CTX_INSN_COUNT));
+#endif
+    RA_FlushFPURegs(ctx);
+    RA_FlushM68kRegs(ctx);
+
+    EMIT_FlushPC(ctx);
+    RA_FlushCC(ctx);
+    RA_FlushFPCR(ctx);
+    RA_FlushFPSR(ctx);
+
+#if EMU68_INSN_COUNTER
+    EMIT(ctx, add64_immed(0, 0, insn_count & 0xfff));
 #endif
 
-    uint8_t tmp2 = RA_AllocARMRegister(&ctx);
+    uint8_t tmp2 = RA_AllocARMRegister(ctx);
     if (inner_loop)
     {
-        uint8_t cpuctx = RA_GetCTX(&ctx);
-        EMIT(&ctx, ldr64_offset(cpuctx, tmp2, __builtin_offsetof(struct M68KState, INT64)));
+        uint8_t cpuctx = RA_GetCTX(ctx);
+        EMIT(ctx, ldr64_offset(cpuctx, tmp2, __builtin_offsetof(struct M68KState, INT64)));
     }
 #if EMU68_INSN_COUNTER
-    EMIT(&ctx, mov_reg_to_simd(CTX_INSN_COUNT, 0));
+    EMIT(ctx, mov_reg_to_simd(CTX_INSN_COUNT, 0));
 #endif
     if (val_FPIAR != 0xffffffff)
     {
-        EMIT_LoadImmediate(&ctx, 1, val_FPIAR);
-        EMIT(&ctx,
+        EMIT_LoadImmediate(ctx, 1, val_FPIAR);
+        EMIT(ctx,
             mov_reg_to_simd(REG_FPIAR, 1)
         );
     }
 
     if (inner_loop)
     {
-        uint32_t *tmpptr = ctx.tc_CodePtr;
-        EMIT(&ctx, cbz_64(tmp2, ctx.tc_CodeStart - tmpptr));
+        uint32_t *tmpptr = ctx->tc_CodePtr;
+        EMIT(ctx, cbz_64(tmp2, ctx->tc_CodeStart - tmpptr));
     }
     
     /* If translation has not stopped at a jump to unknown location, the unit ends at known address */
     if (break_loop || inner_loop)
-        EMIT(&ctx, bx_lr());
+        EMIT(ctx, bx_lr());
     else
-        EMIT_ChainJump(&ctx, ctx.tc_M68kCodePtr);
+        EMIT_ChainJump(ctx, ctx->tc_M68kCodePtr);
     
-    uint32_t *_tmpptr = ctx.tc_CodePtr;
-    RA_FreeARMRegister(&ctx, tmp2);
-    RA_FlushCTX(&ctx);
-    ctx.tc_CodePtr = _tmpptr;
+    uint32_t *_tmpptr = ctx->tc_CodePtr;
+    RA_FreeARMRegister(ctx, tmp2);
+    RA_FlushCTX(ctx);
+    ctx->tc_CodePtr = _tmpptr;
     
-    epilogue_size += ctx.tc_CodePtr - tmpptr;
+    epilogue_size += ctx->tc_CodePtr - tmpptr;
 
     if (disasm) {
         disasm_ptr->do_M68kAddr = NULL;
         disasm_ptr->do_M68kCount = 0;
         disasm_ptr->do_ArmAddr = out_code;
-        disasm_ptr->do_ArmCount = ctx.tc_CodePtr - out_code;
+        disasm_ptr->do_ArmCount = ctx->tc_CodePtr - out_code;
         disasm_ptr++;
     }
 
@@ -738,7 +786,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
     //int exit_num = 0;
     while ((u.n = REMHEAD(&exitList)))
     {
-        uint32_t *old_end = ctx.tc_CodePtr;
+        uint32_t *old_end = ctx->tc_CodePtr;
         uint32_t op;
 
         if (u.eb->eb_Type == MARKER_DOUBLE_EXIT)
@@ -747,11 +795,11 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
             for (unsigned i = 0; i < eb2->eb_InstructionCount; i++)
             {
-                EMIT(&ctx, eb2->eb_ARMCode[i]);
+                EMIT(ctx, eb2->eb_ARMCode[i]);
             }
 
             if (eb2->eb_LoopFixup) {
-                ctx.tc_CodePtr[-2] |= LE32(((ctx.tc_CodeStart - ctx.tc_CodePtr + 2) & 0x7ffff) << 5);
+                ctx->tc_CodePtr[-2] |= LE32(((ctx->tc_CodeStart - ctx->tc_CodePtr + 2) & 0x7ffff) << 5);
             }
 
             switch (eb2->eb_Fixup1Type)
@@ -800,11 +848,11 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             
             for (unsigned i = 0; i < eb->eb_InstructionCount; i++)
             {
-                EMIT(&ctx, eb->eb_ARMCode[i]);
+                EMIT(ctx, eb->eb_ARMCode[i]);
             }
 
             if (eb->eb_LoopFixup) {
-                ctx.tc_CodePtr[-2] |= LE32(((ctx.tc_CodeStart - ctx.tc_CodePtr + 2) & 0x7ffff) << 5);
+                ctx->tc_CodePtr[-2] |= LE32(((ctx->tc_CodeStart - ctx->tc_CodePtr + 2) & 0x7ffff) << 5);
             }
 
             switch (eb->eb_FixupType)
@@ -832,7 +880,7 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             disasm_ptr->do_M68kAddr = NULL;
             disasm_ptr->do_M68kCount = 0;
             disasm_ptr->do_ArmAddr = old_end;
-            disasm_ptr->do_ArmCount = ctx.tc_CodePtr - old_end;
+            disasm_ptr->do_ArmCount = ctx->tc_CodePtr - old_end;
             disasm_ptr++;
         }
 
@@ -856,13 +904,13 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
             #ifdef EMU68_ENABLE_DISASM
             disasm_print(
                 disasm_ptr->do_M68kAddr, disasm_ptr->do_M68kCount,
-                disasm_ptr->do_ArmAddr, 4 * disasm_ptr->do_ArmCount, arm_start);
+                disasm_ptr->do_ArmAddr, 4 * disasm_ptr->do_ArmCount, ctx->tc_CodeStart);
             #endif
         }
     }
 
     // Put a marker at the end of translation unit
-    EMIT(&ctx, 0xffffffff);
+    EMIT(ctx, 0xffffffff);
 
     if (reg_Load96)
         RA_FreeARMRegister(NULL, reg_Load96);
@@ -872,23 +920,23 @@ static inline uintptr_t M68K_Translate(uint16_t *M68kCodePtr, uint32_t *arm_star
 
     if (debug)
     {
-        kprintf("[ICache]   Translated %d M68k instructions to %d ARM instructions\n", insn_count, (int)(ctx.tc_CodePtr - ctx.tc_CodeStart));
+        kprintf("[ICache]   Translated %d M68k instructions to %d ARM instructions\n", insn_count, (int)(ctx->tc_CodePtr - ctx->tc_CodeStart));
         kprintf("[ICache]   Prologue size: %d, Epilogue size: %d, Conditionals: %d\n",
             prologue_size, epilogue_size, conditionals_count);
         kprintf("[ICache]   Mean epilogue size pro exit point: %d\n", epilogue_size / (1 + conditionals_count));
-        uint32_t mean = 100 * (ctx.tc_CodePtr - ctx.tc_CodeStart - (prologue_size + epilogue_size));
+        uint32_t mean = 100 * (ctx->tc_CodePtr - ctx->tc_CodeStart - (prologue_size + epilogue_size));
         mean = mean / insn_count;
         uint32_t mean_n = mean / 100;
         uint32_t mean_f = mean % 100;
         kprintf("[ICache]   Mean ARM instructions per m68k instruction: %d.%02d\n", mean_n, mean_f);
     }
 
-    if (ctx.tc_CodePtr > ctx.tc_CodeEnd) {
-        kprintf("[JIT] The generated code exceeded allowed memory region by %d bytes!\n", 4 * (ctx.tc_CodePtr - ctx.tc_CodeEnd));
+    if (ctx->tc_CodePtr > ctx->tc_CodeEnd) {
+        kprintf("[JIT] The generated code exceeded allowed memory region by %d bytes!\n", 4 * (ctx->tc_CodePtr - ctx->tc_CodeEnd));
         while(1) asm volatile("wfi");
     }
 
-    return (uintptr_t)ctx.tc_CodePtr - (uintptr_t)ctx.tc_CodeStart;
+    return (uintptr_t)ctx->tc_CodePtr - (uintptr_t)ctx->tc_CodeStart;
 }
 
 /*
@@ -1018,35 +1066,11 @@ struct M68KTranslationUnit *M68K_VerifyUnitCRC32(struct M68KTranslationUnit *uni
     return unit;
 }
 
-/*
-    Get M68K code unit from the instruction cache. Return NULL if code was not found and needs to be
-    translated first.
-
-    If the code was found, update its position in the LRU cache.
-*/
-struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
+/* Create translation unit of specified size, evict least recently used units if necessary */
+static struct M68KTranslationUnit *M68k_AllocUnit(uint64_t initial_alloc)
 {
-    const uint8_t icnt = ((__m68k_state->JIT_CONTROL >> JCCB_INSN_DEPTH) & JCCB_INSN_DEPTH_MASK) - 1;
     struct M68KTranslationUnit *unit = NULL;
-    uintptr_t hash = (uintptr_t)m68kcodeptr;
-    uint16_t *orig_m68kcodeptr = m68kcodeptr;
 
-    /* Big overkill but anyway, round up the initial allocation size to 4K page size */
-    const uint32_t initial_alloc = (4095 + sizeof(struct M68KTranslationUnit) + ((uint32_t)icnt + 1) * 256) & ~4095;
-
-    int debug = 0;
-
-    if ((uint32_t)(uintptr_t)m68kcodeptr >= globals.debug_range_min && (uint32_t)(uintptr_t)m68kcodeptr <= globals.debug_range_max) {
-        debug = globalDebug();
-    }
-
-    /* Get 16-bit has from the pointer to m68k code */
-    hash = (hash >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
-
-    if (debug > 2)
-        kprintf("[ICache] GetTranslationUnit(%08x)\n[ICache] Hash: 0x%04x\n", (void*)m68kcodeptr, (int)hash);
-
-    /* Create translation unit of size which shall be sufficient */
     do {
         /* Allocate as much as you can */
         unit = tlsf_malloc_aligned(jit_tlsf, initial_alloc, 64);
@@ -1056,7 +1080,7 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
 
         if (unit == NULL)
         {
-            if (debug > 0)
+            if (globalDebug() > 0)
             {
                 kprintf("[ICache] Requested block was %d bytes long\n", initial_alloc);
                 kprintf("[ICache] JIT cache free: %d kB, total: %d kB\n", __m68k_state->JIT_CACHE_FREE, __m68k_state->JIT_CACHE_TOTAL);
@@ -1075,7 +1099,7 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
                 struct M68KTranslationUnit *u = ptr;
                 LRU_InvalidateByM68kAddress(u->mt_M68kAddress);
 
-                if (debug > 0)
+                if (globalDebug() > 0)
                 {    
                     kprintf("[ICache] Run out of cache. Removing least recently used cache line node @ %p\n", ptr);
                 }
@@ -1090,30 +1114,59 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
             __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));
         }
     } while(unit == NULL);
+    
+    return unit;
+}
 
-    /* Calculate start and end addresses for ARM code, based on the allocated block size */
-    uint32_t* arm_code_start = &unit->mt_ARMCode[0];
-    uint32_t* arm_code_end = (uint32_t*)((uintptr_t)unit + initial_alloc);
-    uintptr_t line_length = M68K_Translate(m68kcodeptr, arm_code_start, arm_code_end);
-    uintptr_t arm_insn_count = line_length/4 - 1;
+/*
+    Get M68K code unit from the instruction cache. Return NULL if code was not found and needs to be
+    translated first.
 
-    uintptr_t unit_length = (line_length + 63 + sizeof(struct M68KTranslationUnit)) & ~63;
+    If the code was found, update its position in the LRU cache.
+*/
+struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
+{
+    struct M68KTranslationUnit *unit = NULL;
+    uintptr_t hash = (uintptr_t)m68kcodeptr;
+    uint16_t *orig_m68kcodeptr = m68kcodeptr;
 
-    //kprintf("unit length: %ld, initial alloc: %ld\n", unit_length, initial_alloc);
-    if (initial_alloc < unit_length) {
-        kprintf("we have likely trashed memory! initial alloc %d, unit length %d\n", initial_alloc, unit_length);
-        while(1) asm volatile("wfi");
+    int debug = 0;
+
+    if ((uint32_t)(uintptr_t)m68kcodeptr >= globals.debug_range_min && (uint32_t)(uintptr_t)m68kcodeptr <= globals.debug_range_max) {
+        debug = globalDebug();
     }
 
-    /* Trim the unit to calculated unit length, make sure alignment is preserved (should be, the block only shrinks!) */
-    unit = tlsf_realloc_aligned(jit_tlsf, unit, unit_length, 64);
+    /* Get 16-bit has from the pointer to m68k code */
+    hash = (hash >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+
+    if (debug > 2)
+        kprintf("[ICache] GetTranslationUnit(%08x)\n[ICache] Hash: 0x%04x\n", (void*)m68kcodeptr, (int)hash);
+
+    /* Translate into the scratch buffer */
+    struct TranslatorContext ctx;
+    ctx.tc_CodeStart = jit_scratch;
+    ctx.tc_CodeEnd = (uint32_t *)((uintptr_t)jit_scratch + jit_scratch_size);
+    ctx.tc_M68kCodeStart = m68kcodeptr;
+
+    uintptr_t line_length = M68K_Translate(&ctx);
+    uintptr_t arm_insn_count = line_length/4 - 1;
+
+    /* Allocate the translation unit with exact size and move the code there */
+    uintptr_t unit_length = (line_length + 63 + sizeof(struct M68KTranslationUnit)) & ~63;
+    unit = M68k_AllocUnit(unit_length);
+    /* Both buffers are 64-byte aligned and unit_length is rounded up to 64 bytes */
+    CopyAligned64(&unit->mt_ARMCode[0], jit_scratch, line_length);
+
+    /* The scratch buffer is free again. If this translation ran out of it, provide more space for the next one */
+    if (jit_scratch_exhausted)
+    {
+        jit_scratch_exhausted = 0;
+        M68k_GrowScratch();
+    }
 
     /* Set-up entry point */
     unit->mt_ARMEntryPoint = &unit->mt_ARMCode[0];
     unit->mt_ARMEntryPoint = (void *)((uintptr_t)unit->mt_ARMEntryPoint | 0x0000001000000000ULL);
-
-    /* Copy the code to the new location */
-//    DuffCopy(&unit->mt_ARMCode[0], temporary_arm_code, line_length/4);
 
     /* The code is ready, so flush the caches*/
     arm_flush_dcache_for_jit((uintptr_t)&unit->mt_ARMCode[0], line_length);
@@ -1200,11 +1253,12 @@ void M68K_InitializeCache()
 
     kprintf("[ICache] Setting up ICache\n");
 
-//    temporary_arm_code = tlsf_malloc(jit_tlsf, (JCCB_INSN_DEPTH_MASK + 1) * 16 * 64);
+    jit_scratch_size = JIT_SCRATCH_SIZE;
+    jit_scratch = tlsf_malloc_aligned(tlsf, jit_scratch_size, 64);
     /* M68K_StartEmu() calls this before it sets __m68k_state (and sets JIT_CACHE_FREE itself right after) */
     if (__m68k_state)
         __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
-//    kprintf("[ICache] Temporary code at %p\n", temporary_arm_code);
+    kprintf("[ICache] JIT scratch buffer at %p, %d kB\n", jit_scratch, jit_scratch_size / 1024);
     local_state = tlsf_malloc(tlsf, sizeof(struct M68KLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
     kprintf("[ICache] ICache array at %p\n", ICache);
 
