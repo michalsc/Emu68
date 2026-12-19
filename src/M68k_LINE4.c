@@ -3407,8 +3407,8 @@ void check_cacr()
             uint32_t *start;
             uint32_t *end;
             uint32_t *ret = __builtin_return_address(0);
-            start = u->mt_ARMEntryPoint;
-            end = start + u->mt_ARMInsnCnt;
+            start = u->mt_HostEntryPoint;
+            end = start + u->mt_HostInsnCnt;
 
             /* Keep only one entry in cache - the one that flushed it, throw everything else away */
             if (ret >= start && ret < end) {
