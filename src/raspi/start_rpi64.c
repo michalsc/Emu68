@@ -24,6 +24,7 @@
 #include "RegisterAllocator.h"
 #include "version.h"
 #include "globals.h"
+#include "address_space.h"
 #include "logo/logo_emu68.h"
 #include "logo/logo_ppc.h"
 #include "logo/logo_pistorm.h"
@@ -484,6 +485,8 @@ void map_peripheral_ranges(char *node_name, uint32_t *start_map)
             continue;
         }
 
+        addressSpaceAlloc(addr_len);
+
         mmu_map(addr_cpu, *start_map << 21, addr_len,
                 MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 
@@ -583,6 +586,7 @@ static void map_pcie_mmio_window(uint32_t *start_map)
             *start_map += map_size >> 21;
             kprintf("[PCIE] Next low-virt addr: %08x\n", (*start_map) << 21);
 
+            addressSpaceAlloc(map_size);
             mmu_map(phys, virt, (uintptr_t)map_size,
                     MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 

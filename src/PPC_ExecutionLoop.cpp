@@ -491,3 +491,6 @@ extern "C" void PPCReportInterrupt(int interrupt)
             break;
     }
 }
+
+uint32_t powerpc_rom_size = sizeof(Emu68::PPC::ppc_rom_img);
+uint32_t powerpc_stack_size = sizeof(Emu68::PPC::ppc_tmp_stack);

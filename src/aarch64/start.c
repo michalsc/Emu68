@@ -32,6 +32,7 @@
 #include "spinlock.h"
 #include "intc.h"
 #include "globals.h"
+#include "address_space.h"
 #ifdef PISTORM_ANY_MODEL
 #include "ps_protocol.h"
 #endif
@@ -845,6 +846,8 @@ void make_emu68_defaults_node()
 
 void boot(void *dtree)
 {
+    extern uint32_t powerpc_rom_size;
+    extern uint32_t powerpc_stack_size;
     uintptr_t kernel_top_virt = ((uintptr_t)boot + (KERNEL_SYS_PAGES << 21)) & ~((1 << 21)-1);
     uintptr_t pool_size = kernel_top_virt - (uintptr_t)&__bootstrap_end;
     uint64_t tmp;
@@ -869,6 +872,8 @@ void boot(void *dtree)
     globals.debug_port_addr = 0xdeadbeef;
     globals.putmsg_port_addr = 0xbfff04;
 
+    addressSpaceInit();
+
     /* Initialize tlsf */
     tlsf = tlsf_init_with_memory(&__bootstrap_end, pool_size);
 
@@ -886,6 +891,33 @@ void boot(void *dtree)
 
     /* Build and fix /emu68/defaults node in device tree */
     make_emu68_defaults_node();
+
+    const bool powerpc_enabled = !!dt_find_property(dt_find_node("/emu68"), "enable-ppc");
+
+    /* If PowerPC is enabled, make sure the area for PPC is pre-allocated */
+    if (powerpc_enabled) {
+        addressSpaceAllocFixed(0xfff00000 - powerpc_stack_size, powerpc_stack_size);
+        addressSpaceAllocFixed(0xfff00000, powerpc_rom_size);
+    }
+
+    addressSpaceAllocFixed(0xdeadbeef, 4);
+    
+    /* 
+        On PiStorm targets (Amiga) pre-alloc holes for Zorro3 space, probably need the same for 
+        non-pistorm FPGA targets
+    */
+#ifdef PISTORM_ANY_MODEL
+    addressSpaceAllocFixed(0xff000000, 65536);
+
+    if (powerpc_enabled) {    
+        addressSpaceAllocFixed(0xff010000, 0xfff00000 - powerpc_stack_size - 0xff010000);
+        addressSpaceAllocFixed(0xfff00000 + powerpc_rom_size, 0x100000000ULL - 0xfff00000 - powerpc_rom_size);
+    } else {
+        addressSpaceAllocFixed(0xff010000, 0x100000000ULL - 0xff010000);
+    }
+    
+
+#endif
 
     /*
         At this place we have local memory manager but no MMU set up yet. 
@@ -1738,6 +1770,8 @@ void M68K_StartEmu(void *addr, void *fdt)
     cache_setup();
 
     M68K_InitializeCache();
+
+    addressSpaceDump();
 
     bzero(&__m68k, sizeof(__m68k));
     //bzero((void *)4, 1020);

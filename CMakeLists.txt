@@ -67,6 +67,7 @@ set(BASE_FILES
     src/findtoken.c
     src/cache.c
     src/globals.c
+    src/address_space.c
 )
 
 set(EMU68_FILES
