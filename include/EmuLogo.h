@@ -35,6 +35,15 @@ enum LogoTheme {
     WB20i
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 extern struct EmuLogo EmuLogo;
+void display_logo(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EMU_LOGO_H */

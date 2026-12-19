@@ -17,6 +17,15 @@ extern "C" {
 #include <stdint.h>
 #include <stddef.h>
 
+/* Execute barriers on the host. The JIT encoders below return instructions. */
+static inline void dsb(void) {
+    __asm__ volatile ("dsb sy");
+}
+
+static inline void dmb(void) {
+    __asm__ volatile ("dmb sy");
+}
+
 #define _(ctx, ...) EMIT(ctx, __VA_ARGS__)
 
 #define EMIT(ctx, ...)                                                                \
@@ -69,30 +78,6 @@ extern "C" {
 #define ARM_CC_LE 0x0d /* Z == 1 || N != V */
 #define ARM_CC_AL 0x0e /* Always */
 #define ARM_CC_NV 0x0f /* Always */
-
-#define MMU_NG          0x800
-#define MMU_ACCESS      0x400
-#define MMU_ISHARE      0x300
-#define MMU_OSHARE      0x200
-#define MMU_READ_ONLY   0x080
-#define MMU_ALLOW_EL0   0x040
-#define MMU_NS          0x020
-#define MMU_ATTR(x)     (((x) & 7) << 2)
-#define MMU_DIR         0x003
-#define MMU_PAGE        0x001
-
-#define ATTR_DEVICE_nGnRnE  0x00
-#define ATTR_DEVICE_nGnRE   0x04
-#define ATTR_NOCACHE        0x44
-#define ATTR_CACHED         0xff
-#define ATTR_WRTHROUGH      0xbb
-
-/* Keep MMU_ATTR_ENTRIES and following MMU_ATTR_x in sync!!!! */
-#define MMU_ATTR_ENTRIES ((ATTR_CACHED << 8) | (ATTR_DEVICE_nGnRE) | (ATTR_NOCACHE << 16) | (ATTR_WRTHROUGH << 24))
-#define MMU_ATTR_CACHED         MMU_ATTR(1)
-#define MMU_ATTR_DEVICE         MMU_ATTR(0)
-#define MMU_ATTR_UNCACHED       MMU_ATTR(2)
-#define MMU_ATTR_WRITETHROUGH   MMU_ATTR(3)
 
 #define SP      31  /* 31 encodes SP base, or */
 #define ZR      31  /* Zero register, depending on usage */
