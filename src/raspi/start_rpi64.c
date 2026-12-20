@@ -508,10 +508,10 @@ void map_peripheral_ranges(char *node_name)
         }
 
         if (first_map) {
-            virt = addressSpaceAllocFixed(0xf2000000, addr_len);
+            virt = addressSpaceAllocFixed(0xf2000000, addr_len, e->on_name);
             first_map = false;
         } else {
-            virt = addressSpaceAlloc(addr_len);
+            virt = addressSpaceAlloc(addr_len, e->on_name);
         }
 
         mmu_map(addr_cpu, virt, addr_len,
@@ -605,7 +605,7 @@ static void map_pcie_mmio_window()
             }
             ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(pcie_window_size);
 
-            virt = addressSpaceAlloc(pcie_window_size);
+            virt = addressSpaceAlloc(pcie_window_size, pcie->on_name);
             if (virt == 0)
             {
                 kprintf("[PCIE] FATAL: Out of low-virt address space for PCIe MMIO!\n");

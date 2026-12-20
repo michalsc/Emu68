@@ -920,27 +920,25 @@ void boot(void *dtree)
 
     /* If PowerPC is enabled, make sure the area for PPC is pre-allocated */
     if (powerpc_enabled) {
-        addressSpaceAllocFixed(0xfff00000 - powerpc_stack_size, powerpc_stack_size);
-        addressSpaceAllocFixed(0xfff00000, powerpc_rom_size);
+        addressSpaceAllocFixed(0xfff00000 - powerpc_stack_size, powerpc_stack_size, "PowerPC Stack");
+        addressSpaceAllocFixed(0xfff00000, powerpc_rom_size, "PowerPC Kernel");
     }
 
-    addressSpaceAllocFixed(0xdeadbeef, 4);
+    addressSpaceAllocFixed(0xdeadbeef, 4, "Debug port");
 
     /* 
         On PiStorm targets (Amiga) pre-alloc holes for Zorro3 space, probably need the same for 
         non-pistorm FPGA targets
     */
 #ifdef PISTORM_ANY_MODEL
-    addressSpaceAllocFixed(0xff000000, 65536);
+    addressSpaceAllocFixed(0xff000000, 65536, "Zorro3 Config");
 
     if (powerpc_enabled) {    
-        addressSpaceAllocFixed(0xff010000, 0xfff00000 - powerpc_stack_size - 0xff010000);
-        addressSpaceAllocFixed(0xfff00000 + powerpc_rom_size, 0x100000000ULL - 0xfff00000 - powerpc_rom_size);
+        addressSpaceAllocFixed(0xff010000, 0xfff00000 - powerpc_stack_size - 0xff010000, "Reserved");
+        addressSpaceAllocFixed(0xfff00000 + powerpc_rom_size, 0x100000000ULL - 0xfff00000 - powerpc_rom_size, "Reserved");
     } else {
-        addressSpaceAllocFixed(0xff010000, 0x100000000ULL - 0xff010000);
+        addressSpaceAllocFixed(0xff010000, 0x100000000ULL - 0xff010000, "Reserved");
     }
-    
-
 #endif
 
     /*
@@ -1145,7 +1143,11 @@ void boot(void *dtree)
                     sys_memory[block].mb_Base + sys_memory[block].mb_Size - 1, 
                     sys_memory[block].mb_Size >> 20);
             
-            const uint32_t top_limit = addressSpaceLowestAllocated();
+            /* 
+                Get the first allocated address in top 2G address space, subtract 2MB + 1 byte, 
+                then round to 2MB boundary - this way we create a memory hole, just in case... 
+            */
+            const uint32_t top_limit = (addressSpaceLowestAllocated() - 0x00200000 - 1) & 0xffe00000;
             
             if (sys_memory[block].mb_Base < top_limit)
             {

@@ -23,6 +23,7 @@
 struct List alloc_list;
 struct Allocation {
     struct Node a_N;
+    const char *name;
     uint64_t base;
     uint64_t size;
 };
@@ -229,7 +230,7 @@ void addressSpaceInit(void)
     markFree(1, AS_MAX_ORDER);
 }
 
-uint32_t addressSpaceAlloc(uint32_t size)
+uint32_t addressSpaceAlloc(uint32_t size, const char *name)
 {
     const int order = orderForSize(size);
     uint32_t id = 0;
@@ -283,6 +284,7 @@ uint32_t addressSpaceAlloc(uint32_t size)
     struct Allocation *a = tlsf_malloc(tlsf, sizeof(struct Allocation));
     a->base = AS_BASE + NODE_OFFSET(id, order);
     a->size = size;
+    a->name = name;
     ADDTAIL(&alloc_list, &a->a_N);
 
     return AS_BASE + NODE_OFFSET(id, order);
@@ -333,7 +335,7 @@ static void fixedRangeReserve(uint32_t id, int order, uint32_t s, uint32_t e)
     fixedRangeReserve((id << 1) | 1, order - 1, s, e);
 }
 
-uint32_t addressSpaceAllocFixed(uint32_t start, uint32_t size)
+uint32_t addressSpaceAllocFixed(uint32_t start, uint32_t size, const char *name)
 {
     uint32_t s;
     uint32_t e;
@@ -356,6 +358,7 @@ uint32_t addressSpaceAllocFixed(uint32_t start, uint32_t size)
     struct Allocation *a = tlsf_malloc(tlsf, sizeof(struct Allocation));
     a->base = AS_BASE + s;
     a->size = e - s;
+    a->name = name;
     ADDTAIL(&alloc_list, &a->a_N);
 
     return AS_BASE + s;
@@ -500,6 +503,6 @@ void addressSpaceDump(void)
     kprintf("[AS] List of assigned regions (in order of allocation):\n");
     struct Allocation *a;
     ForeachNode(&alloc_list, a) {
-        kprintf("[AS]   Allocation 0x%08x - 0x%08x\n", a->base, a->base + a->size - 1);
+        kprintf("[AS]   Allocation 0x%08x - 0x%08x: %s\n", a->base, a->base + a->size - 1, a->name ? a->name : "");
     }
 }

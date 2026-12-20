@@ -47,7 +47,7 @@ void addressSpaceInit(void);
  * @param size Requested size in bytes, rounded up to a power of two, minimum 4K
  * @return Start address of the block, aligned to its size, or AS_INVALID
  */
-uint32_t addressSpaceAlloc(uint32_t size);
+uint32_t addressSpaceAlloc(uint32_t size, const char *name);
 
 /**
  * Reserves the fixed range [start, start + size). The range is widened to page boundaries.
@@ -56,7 +56,7 @@ uint32_t addressSpaceAlloc(uint32_t size);
  * @param size Size of the range in bytes
  * @return Page-aligned start of the reserved range, or AS_INVALID if any part is already allocated
  */
-uint32_t addressSpaceAllocFixed(uint32_t start, uint32_t size);
+uint32_t addressSpaceAllocFixed(uint32_t start, uint32_t size, const char *name);
 
 /**
  * Frees a block returned by addressSpaceAlloc.
