@@ -32,6 +32,7 @@
 #include "ps_protocol.h"
 #endif
 
+bool first_map;
 void _start();
 void _boot();
 void move_kernel(intptr_t from, intptr_t to);
@@ -465,7 +466,7 @@ uintptr_t top_of_ram;
 #endif
 
 // Helper function to map peripheral ranges
-void map_peripheral_ranges(char *node_name, uint32_t *start_map)
+void map_peripheral_ranges(char *node_name)
 {
     int is_scb = strcmp(node_name, "/scb") == 0;
 
@@ -492,6 +493,7 @@ void map_peripheral_ranges(char *node_name, uint32_t *start_map)
     {
         uint32_t addr_bus, addr_cpu;
         uint32_t addr_len;
+        uintptr_t virt;
 
         addr_bus = BE32(ranges[pos_abus]);
         addr_cpu = BE32(ranges[pos_acpu]);
@@ -505,14 +507,19 @@ void map_peripheral_ranges(char *node_name, uint32_t *start_map)
             continue;
         }
 
-        addressSpaceAlloc(addr_len);
+        if (first_map) {
+            virt = addressSpaceAllocFixed(0xf2000000, addr_len);
+            first_map = false;
+        } else {
+            virt = addressSpaceAlloc(addr_len);
+        }
 
-        mmu_map(addr_cpu, *start_map << 21, addr_len,
+        mmu_map(addr_cpu, virt, addr_len,
                 MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 
         kprintf("bus: %08x, cpu: %08x, len: %08x\n", addr_bus, addr_cpu, addr_len);
 
-        ranges[pos_acpu] = BE32(*start_map << 21);
+        ranges[pos_acpu] = BE32(virt);
 
         #if 0
         if (addr_bus == 0x40000000) {
@@ -521,22 +528,25 @@ void map_peripheral_ranges(char *node_name, uint32_t *start_map)
         }
         #endif
 
-        // Round up length to nearest 2 MiB and calculate addend for next mapping
-        uint32_t addend = (addr_len + (1 << 21) - 1) >> 21;
-        
-        *start_map += addend;
-
         len -= sizeof(int32_t) * (addr_bus_len + addr_cpu_len + size_bus_len);
         ranges += addr_bus_len + addr_cpu_len + size_bus_len;
     }
 }
 
 /* Helper to clamp and map PCIe MMIO window and publish DT properties */
-static void map_pcie_mmio_window(uint32_t *start_map)
+static void map_pcie_mmio_window()
 {
     /* Resolve PCIe node via alias pcie0 */
     of_node_t *pcie = NULL;
     of_node_t *aliases = dt_find_node("/aliases");
+    of_node_t *emu68 = dt_find_node("/emu68");
+    uintptr_t pcie_window_size = 0x04000000;
+
+    /* The window size is clamped to 64MB or whatever user specified to Emu68 */
+    if (emu68) {
+        pcie_window_size = dt_get_property_value_u32(emu68, "pcie-window-size", 0x04000000u, 0);
+    }
+
     if (aliases)
     {
         of_property_t *ap = dt_find_property(aliases, "pcie0");
@@ -577,6 +587,8 @@ static void map_pcie_mmio_window(uint32_t *start_map)
         if (is_mem32 && !is_prefetch)
         {
             uint64_t phys;
+            uintptr_t virt;
+
             if (addr_cpu_len >= 2)
             {
                 phys = BE32(ranges[addr_bus_len + addr_cpu_len - 2]);
@@ -588,30 +600,23 @@ static void map_pcie_mmio_window(uint32_t *start_map)
                 break;
             }
 
-            /* Clamp size to 64 MiB */
-            const uint32_t map_size = 0x04000000u;
             if (size_bus_len >= 2) {
                 ranges[addr_bus_len + addr_cpu_len + size_bus_len - 2] = 0;
             }
-            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(map_size);
+            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(pcie_window_size);
 
-            /* Map into low virtual 0xF2xxxxxx area - it must fit below 0xff00xxxx which is Zorro3 config space */
-            if (*start_map + (map_size >> 21) >= 0xff0 / 2)
+            virt = addressSpaceAlloc(pcie_window_size);
+            if (virt == 0)
             {
                 kprintf("[PCIE] FATAL: Out of low-virt address space for PCIe MMIO!\n");
                 break;
             }
 
-            uintptr_t virt = (uintptr_t)(*start_map << 21);
-            *start_map += map_size >> 21;
-            kprintf("[PCIE] Next low-virt addr: %08x\n", (*start_map) << 21);
-
-            addressSpaceAlloc(map_size);
-            mmu_map(phys, virt, (uintptr_t)map_size,
+            mmu_map(phys, virt, (uintptr_t)pcie_window_size,
                     MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 
             kprintf("[PCIE] MMIO: phys=%08x%08x virt=%08x size=%08x\n",
-                    (uint32_t)(phys >> 32), (uint32_t)phys, (uint32_t)virt, (uint32_t)map_size);
+                    (uint32_t)(phys >> 32), (uint32_t)phys, (uint32_t)virt, (uint32_t)pcie_window_size);
 
             /* Expose phys/virt/size as emu68-specific properties for the guest */
             uint32_t buf64[2];
@@ -622,7 +627,7 @@ static void map_pcie_mmio_window(uint32_t *start_map)
             buf64[0] = BE32(virt);
             dt_add_property(pcie, "emu68,pci-mmio-virt", buf64, sizeof(buf64[0]));
 
-            buf64[0] = BE32(map_size);
+            buf64[0] = BE32(pcie_window_size);
             dt_add_property(pcie, "emu68,pci-mmio-size", buf64, sizeof(buf64[0]));
 
             /* Only adjust/map the first non-prefetchable mem32 window */
@@ -636,15 +641,19 @@ static void map_pcie_mmio_window(uint32_t *start_map)
 
 void platform_init()
 {
-    uint32_t start_map = 0xf20 / 2;
+    /* 
+        Compatibility fix - the first address mapping is enforced at 0xf2000000 base,
+        because way too many drivers depend on that - it shall change in future though.
+    */
+    first_map = true;
 
     /*
         Prepare mapping for peripherals. Use and update the data from device tree here
         All peripherals are mapped in the lower 4G address space so that they can be
         accessed from m68k.
     */
-    map_peripheral_ranges("/soc", &start_map);
-    map_peripheral_ranges("/scb", &start_map);
+    map_peripheral_ranges("/soc");
+    map_peripheral_ranges("/scb");
 
     /* 
         Map PCIe MMIO window if PCIe is present.
@@ -653,7 +662,7 @@ void platform_init()
         The mapping in ranges remains using physical address.
         The PCIe driver needs both the physical and virtual address.
     */
-    map_pcie_mmio_window(&start_map);
+    map_pcie_mmio_window();
 }
 
 void platform_post_init()
