@@ -13,6 +13,7 @@
 #include "config.h"
 #include "support.h"
 #include "tlsf.h"
+#include "libdeflate.h"
 #include "ps_protocol.h"
 #include "M68k.h"
 #include "cache.h"
@@ -2024,6 +2025,61 @@ void pi_reset()
         ;
 }
 
+/*
+    Stealth mode on the PiStorm32-lite: with the PS32 firmware the A1200 does not start its own Kickstart
+    (the screen stays black). With the open PS32-lite gateware (github.com/PiStorm/pistorm32-lite-gateware
+    fa94949, MIT licence, see firmware/pistorm/firmware_ps32_stealth.LICENSE.txt) the A1200 boots its
+    own Kickstart and holding the reset for 3 s still brings Emu68 back. Reset the FPGA and load that
+    firmware when entering stealth mode. If the decompression fails, nothing is changed.
+*/
+#include "firmware_ps32_stealth.bin.gz.h"
+
+static void ps32_load_stealth_firmware()
+{
+    const size_t max_size = 1024 * 1024;
+    struct libdeflate_decompressor *decomp = libdeflate_alloc_decompressor();
+    if (decomp == NULL)
+    {
+        kprintf("[PS] Stealth firmware: no decompressor\n");
+        return;
+    }
+
+    void *out_buffer = tlsf_malloc(tlsf, max_size);
+    if (out_buffer == NULL)
+    {
+        libdeflate_free_decompressor(decomp);
+        kprintf("[PS] Stealth firmware: no memory\n");
+        return;
+    }
+
+    size_t in_size = 0;
+    size_t out_size = 0;
+    enum libdeflate_result result = libdeflate_gzip_decompress_ex(decomp, firmware_ps32_stealth_bin_gz,
+        firmware_ps32_stealth_bin_gz_len, out_buffer, max_size, &in_size, &out_size);
+    libdeflate_free_decompressor(decomp);
+
+    if (result != LIBDEFLATE_SUCCESS)
+    {
+        tlsf_free(tlsf, out_buffer);
+        kprintf("[PS] Stealth firmware: decompression failed (%d)\n", result);
+        return;
+    }
+
+    kprintf("[PS] Loading stealth firmware (%d bytes)\n", (int)out_size);
+
+    /* Same sequence as the boot-time load in start.c: program, then set the GPIOs up for the protocol again */
+    ps_efinix_setup(PISTORM_MODEL_32);
+    ps_efinix_load(out_buffer, out_size);
+    ps_setup_protocol();
+
+    tlsf_free(tlsf, out_buffer);
+
+    /* Short pause before GPIO4 (keyboard reset) is sampled again: a margin, not a measured requirement */
+    usleep(10000);
+
+    kprintf("[PS] Stealth firmware loaded\n");
+}
+
 void ps_pulse_reset()
 {
     ignore_reset = 1;
@@ -2074,6 +2130,9 @@ void ps_pulse_reset()
             platform_report_stealth();
 
             kprintf("[PS] Entering STEALTH mode\n");
+
+            if (pistorm_model == PISTORM_MODEL_32)
+                ps32_load_stealth_firmware();
 
             /* Wait first until RESET is released*/
             while ((GPIO->GPLEV0 & LE32(1 << PIN_KBRESET)) == 0) asm volatile("wfe");
