@@ -1145,8 +1145,9 @@ void boot(void *dtree)
                     sys_memory[block].mb_Base + sys_memory[block].mb_Size - 1, 
                     sys_memory[block].mb_Size >> 20);
             
+            const uint32_t top_limit = addressSpaceLowestAllocated();
             
-            if (sys_memory[block].mb_Base < 0xf2000000)
+            if (sys_memory[block].mb_Base < top_limit)
             {
                 uint64_t size = sys_memory[block].mb_Size;
 
@@ -1159,9 +1160,9 @@ void boot(void *dtree)
                 }
                 else
                 {
-                    if (sys_memory[block].mb_Base + size > 0xf2000000)
+                    if (sys_memory[block].mb_Base + size > top_limit)
                     {
-                        size = 0xf2000000 - sys_memory[block].mb_Base;
+                        size = top_limit - sys_memory[block].mb_Base;
                     }
                 }
 
