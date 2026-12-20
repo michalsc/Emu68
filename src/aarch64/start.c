@@ -671,6 +671,32 @@ void make_emu68_node()
         }
     }
 
+
+    /* Create vc4-mem property if it doesn't exist */
+    if (!dt_find_property(e, "pcie-window-size"))
+    {
+        uint32_t sz = 0x04000000;
+        dt_add_property(e, "pcie-window-size", &sz, sizeof(sz));
+    }
+    else
+    {
+        /* vc4-mem property exists, user passed the requested size in megabytes */
+        uint32_t *sz = (uint32_t*)dt_find_property(e, "pcie-window-size")->op_value;
+        
+        /* If user-specified size is below 1024, it is in megabytes */
+        if (*sz < 1024) {
+            *sz = *sz << 20;
+        }
+
+        /* If user-specified size is lower than 64MB, make it 64MB now */
+        if (*sz < 0x04000000) {
+            *sz = 0x04000000;
+        }
+
+        /* Round up the size to 2MB page size boundary */
+        *sz = (*sz + 0x001FFFFF) & ~0x001FFFFF;
+    }
+
     /*
         Check if /emu68/cma node exists. If this is the case, MMU setup will assign 
         uncached memory for it. For now make sure the second 32 bit word of "reg"
@@ -899,7 +925,7 @@ void boot(void *dtree)
     }
 
     addressSpaceAllocFixed(0xdeadbeef, 4);
-    
+
     /* 
         On PiStorm targets (Amiga) pre-alloc holes for Zorro3 space, probably need the same for 
         non-pistorm FPGA targets
