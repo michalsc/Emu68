@@ -600,20 +600,17 @@ static void map_pcie_mmio_window()
                 break;
             }
 
-            if (size_bus_len >= 2) {
-                ranges[addr_bus_len + addr_cpu_len + size_bus_len - 2] = 0;
-            }
-            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(pcie_window_size);
-
-            virt = addressSpaceAlloc(pcie_window_size, pcie->on_name);
+            virt = mmu_map_device(phys, pcie_window_size, pcie->on_name);
             if (virt == 0)
             {
                 kprintf("[PCIE] FATAL: Out of low-virt address space for PCIe MMIO!\n");
                 break;
             }
 
-            mmu_map(phys, virt, (uintptr_t)pcie_window_size,
-                    MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
+            if (size_bus_len >= 2) {
+                ranges[addr_bus_len + addr_cpu_len + size_bus_len - 2] = 0;
+            }
+            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(pcie_window_size);
 
             kprintf("[PCIE] MMIO: phys=%08x%08x virt=%08x size=%08x\n",
                     (uint32_t)(phys >> 32), (uint32_t)phys, (uint32_t)virt, (uint32_t)pcie_window_size);
