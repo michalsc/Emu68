@@ -2151,6 +2151,11 @@ void ps_pulse_reset()
     ignore_reset = 0;
 }
 
+bool ps_check_reset()
+{
+    uint32_t pin = LE32(GPIO->GPLEV0);
+    return ((pin & (1 << PIN_KBRESET)) == 0 && ignore_reset == 0);
+}
 
 void ps_housekeeper()
 {
@@ -2261,8 +2266,11 @@ void ps_housekeeper()
 
             if ((pin & (1 << PIN_KBRESET)) == 0 && ignore_reset == 0)
             {
-                kprintf("[HKEEP] Houskeeper will reset RasPi now...\n");
-                pi_reset();
+                kprintf("[HKEEP] Sending RESET to Emu68\n");
+                housekeeper_enabled = 0;
+                __m68k_state->INTF.RESET = 1;
+                //kprintf("[HKEEP] Houskeeper will reset RasPi now...\n");
+                //pi_reset();
             }
         }
     }

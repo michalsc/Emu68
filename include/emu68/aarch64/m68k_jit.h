@@ -246,6 +246,7 @@ uint8_t EMIT_TestFPUCondition(struct TranslatorContext *ctx, uint8_t m68k_condit
 uint8_t M68K_GetCC(uint32_t **ptr);
 uint8_t M68K_ModifyCC(uint32_t **ptr);
 void M68K_FlushCC(uint32_t **ptr);
+void M68K_ResetCPU(struct M68KState *ctx);
 
 void LRU_InvalidateByARMAddress(uint32_t *addr);
 

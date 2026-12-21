@@ -26,6 +26,9 @@ struct Globals
     // Globals in /emu68/defaults
     bool fast_page_zero;
 
+    // If true, no Pi reboot on reset signal
+    bool no_reboot_on_reset;
+
     // Trace mode: set by an interpreted instruction that constitutes
     // a "change of flow" per the trace-on-change-of-flow (T0) mode.
     // Cleared at the start of every TraceInterpreterLoop() iteration.

@@ -32,7 +32,7 @@
 #include "spinlock.h"
 #include "intc.h"
 #include "globals.h"
-#include "address_space.h"
+#include <emu68/address_space.h>
 #ifdef PISTORM_ANY_MODEL
 #include "ps_protocol.h"
 #endif
@@ -1785,6 +1785,33 @@ extern volatile unsigned char bus_lock;
 struct M68KState *__m68k_state;
 void MainLoop();
 
+void M68K_ResetCPU(struct M68KState *ctx)
+{
+    uintptr_t addr;
+
+    cache_setup();
+
+    M68K_InitializeCache();
+
+    bzero(ctx, sizeof(*ctx));
+
+    for (int fp=0; fp < 8; fp++) {
+        ctx->FP[fp].u64 = 0x7fffffffffffffffULL;
+    }
+
+    __asm__ volatile("mov %0, #0":"=r"(addr));
+
+    ctx->ISP.u32 = BE32(*((uint32_t*)addr));
+    ctx->PC = BE32(*((uint32_t*)addr+1));
+    ctx->SR = BE16(SR_S | SR_IPL);
+    ctx->FPCR = 0;
+    ctx->JIT_CACHE_TOTAL = tlsf_get_total_size(jit_tlsf);
+    ctx->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+    ctx->JIT_UNIT_COUNT = 0;
+    ctx->JIT_SOFTFLUSH_THRESH = EMU68_WEAK_CFLUSH_LIMIT;
+    ctx->JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
+}
+
 void M68K_StartEmu(void *addr, void *fdt)
 {
     //void (*arm_code)();
@@ -1794,38 +1821,13 @@ void M68K_StartEmu(void *addr, void *fdt)
     uint32_t m68k_pc;
     uint64_t cnt1 = 0, cnt2 = 0;
 
-    cache_setup();
-
-    M68K_InitializeCache();
-
+    M68K_ResetCPU(&__m68k);
+    
     addressSpaceDump();
-
-    bzero(&__m68k, sizeof(__m68k));
-    //bzero((void *)4, 1020);
 
     __m68k_state = &__m68k;
 
-    //*(uint32_t*)4 = 0;
-
-    for (int fp=0; fp < 8; fp++) {
-        __m68k.FP[fp].u64 = 0x7fffffffffffffffULL;
-    }
-
-#ifdef PISTORM_ANY_MODEL
-    (void)fdt;
-    
-    __asm__ volatile("mov %0, #0":"=r"(addr));
-
-    __m68k.ISP.u32 = BE32(*((uint32_t*)addr));
-    __m68k.PC = BE32(*((uint32_t*)addr+1));
-    __m68k.SR = BE16(SR_S | SR_IPL);
-    __m68k.FPCR = 0;
-    __m68k.JIT_CACHE_TOTAL = tlsf_get_total_size(jit_tlsf);
-    __m68k.JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
-    __m68k.JIT_UNIT_COUNT = 0;
-    __m68k.JIT_SOFTFLUSH_THRESH = EMU68_WEAK_CFLUSH_LIMIT;
-    __m68k.JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
-#else
+#ifndef PISTORM_ANY_MODEL
     __m68k.D[0].u32 = BE32((uint32_t)pitch);
     __m68k.D[1].u32 = BE32((uint32_t)fb_width);
     __m68k.D[2].u32 = BE32((uint32_t)fb_height);
@@ -1872,7 +1874,6 @@ void M68K_StartEmu(void *addr, void *fdt)
         if (dt_find_property(node, "swap-df0-with-df3")) {
             globals.swap_df0_with_dfx = 3;
         }
-
     }
 #endif
 
@@ -1884,7 +1885,6 @@ void M68K_StartEmu(void *addr, void *fdt)
     if (dt_find_property(dt_find_node("/emu68/diag"), "enable-disassemble")) {
         globals.disasm = true;
     }
-
 
     /* Enable interpreter on start if requested through overlay */
     node = dt_find_node("/emu68/defaults");

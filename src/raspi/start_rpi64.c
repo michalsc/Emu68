@@ -24,7 +24,7 @@
 #include "RegisterAllocator.h"
 #include "version.h"
 #include "globals.h"
-#include "address_space.h"
+#include <emu68/address_space.h>
 #include "logo/logo_emu68.h"
 #include "logo/logo_ppc.h"
 #include "logo/logo_pistorm.h"

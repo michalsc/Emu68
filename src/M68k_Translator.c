@@ -1253,17 +1253,34 @@ void M68K_InitializeCache()
 
     kprintf("[ICache] Setting up ICache\n");
 
-    jit_scratch_size = JIT_SCRATCH_SIZE;
-    jit_scratch = tlsf_malloc_aligned(tlsf, jit_scratch_size, 64);
-    /* M68K_StartEmu() calls this before it sets __m68k_state (and sets JIT_CACHE_FREE itself right after) */
-    if (__m68k_state)
-        __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+    /* If scratch buffer does not exist yet, allocate it */
+    if (jit_scratch == NULL) {
+        jit_scratch_size = JIT_SCRATCH_SIZE;
+        jit_scratch = tlsf_malloc_aligned(tlsf, jit_scratch_size, 64);
+    }
+
     kprintf("[ICache] JIT scratch buffer at %p, %d kB\n", jit_scratch, jit_scratch_size / 1024);
-    local_state = tlsf_malloc(tlsf, sizeof(struct M68KLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
+
+    /* Reset JIT TLSF memory */
+    kprintf("[ICache] Reset JIT TLSF allocator\n");
+    tlsf_reset(jit_tlsf);
+
+    /* M68K_StartEmu() calls this before it sets __m68k_state (and sets JIT_CACHE_FREE itself right after) */
+    if (__m68k_state) {
+        __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+    }
+
+    /* If local state is empty, get it now */
+    if (local_state == NULL) {
+        local_state = tlsf_malloc(tlsf, sizeof(struct M68KLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
+    }
+
     kprintf("[ICache] ICache array at %p\n", ICache);
 
-    for (int i=0; i < 65536; i++)
+    /* Initialize hash table */
+    for (int i=0; i < EMU68_HASHSIZE; i++) {
         NEWLIST(&ICache[i]);
+    }
 }
 
 void M68K_DumpStats()

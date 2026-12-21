@@ -105,7 +105,7 @@ set(EMU68_FILES
     src/M68k_Exception.c
     src/M68k_ExceptionEntry.c
     src/M68k_CC.c
-    src/ExecutionLoop.c
+    src/M68k_ExecutionLoop.c
     src/TranslatorContext.cpp
     src/PPC_Translator.cpp
     src/PPC_ExecutionLoop.cpp
@@ -200,7 +200,7 @@ set_source_files_properties(
 
 # ExecutionLoop breaks the C ABI for aarch64. All m68k registers are fixed (x13-x29)
 # The temporary arm code and PC are fixed too (x12, x18)
-set_source_files_properties(src/ExecutionLoop.c PROPERTIES COMPILE_FLAGS 
+set_source_files_properties(src/M68k_ExecutionLoop.c PROPERTIES COMPILE_FLAGS 
     "${M68K_FIXED_REGS}" ${CONTEXT_RESERVE_FLAGS})
 
 

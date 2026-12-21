@@ -431,6 +431,41 @@ void ProcessIRQ(struct M68KState *ctx)
     uint32_t vector;
     uint32_t vbr;
 
+    /* If RESET is active, "reboot" Emu68's M68k JIT if no ARM reboot on reset was requested */
+    if (unlikely(globals.no_reboot_on_reset && ctx->INTF.RESET)) {
+        ctx->INTF.RESET = 0;
+#ifdef PISTORM_ANY_MODEL
+    
+        /* Reset all Pi peripherals*/
+        // TODO...
+
+        /* Reset display */
+        struct Size sz = get_display_size();
+        init_display(sz, NULL, NULL);
+
+        /* Wait until external RESET signal is deasserted */
+        while(ps_check_reset()) {
+            asm volatile("yield");
+        }
+    
+        /* Reset is not active anymore, wait 100us for rest of the hardware to settle */
+        uint64_t clkspeed, t0, t1;
+        asm volatile("mrs %0, CNTFRQ_EL0":"=r"(clkspeed));
+        clkspeed = clkspeed / 10000;
+
+        asm volatile("mrs %0, CNTPCT_EL0":"=r"(t0));
+        do {
+            asm volatile("mrs %0, CNTPCT_EL0":"=r"(t1));
+        } while(t1 < (t0 + clkspeed));
+
+        /* Reset CPU registers to known state - this will also pull the right reset vector */
+        M68K_ResetCPU(ctx);
+
+        /* Processing is done, main JIT shall jump right to the reset vector now */
+        return;
+#endif
+    }
+
     /* Find out requested IPL level based on ARM state and real IPL line */
     if (ctx->INTF.ARM_err)
     {

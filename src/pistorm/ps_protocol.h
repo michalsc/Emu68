@@ -134,6 +134,7 @@ extern void (*ps_write_32_int)(unsigned int address, unsigned int data);
 
 #endif
 
+bool ps_check_reset();
 void ps_memtest(unsigned int test_size);
 void ps_buptest(unsigned int test_size, unsigned int maxiter);
 

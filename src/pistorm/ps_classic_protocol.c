@@ -843,6 +843,12 @@ unsigned int ps_get_ipl_zero()
 volatile int housekeeper_enabled = 0;
 extern struct M68KState *__m68k_state;
 
+bool ps_check_reset()
+{
+    uint32_t pin = LE32(*(gpio + 13));
+    return ((pin & (1 << PIN_RESET)) == 0 && ignore_reset == 0);
+}
+
 void ps_housekeeper() 
 {
     if (!gpio)
@@ -885,6 +891,11 @@ void ps_housekeeper()
                 asm volatile("sev":::"memory");
 
             if ((pin & (1 << PIN_RESET)) == 0 && ignore_reset == 0) {
+#if 1
+                kprintf("[HKEEP] Sending RESET to Emu68\n");
+                housekeeper_enabled = 0;
+                __m68k_state->INTF.RESET = 1;
+#else
                 kprintf("[HKEEP] Houskeeper will reset RasPi now...\n");
 
                 unsigned int r;
@@ -895,6 +906,7 @@ void ps_housekeeper()
                 *PM_RSTC = LE32(PM_WDOG_MAGIC | PM_RSTC_FULLRST);
 
                 while(1);
+#endif
             }
 
             /*
