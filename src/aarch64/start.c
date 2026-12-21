@@ -450,6 +450,7 @@ void secondary_boot(void)
             if (dt_find_property(e, "async-log"))
             {
                 async_log = 1;
+                asm volatile("dsb ishst");
             }
         }
     }
@@ -482,8 +483,10 @@ void secondary_boot(void)
 #ifdef PISTORM_ANY_MODEL
     if (cpu_id == 1)
     {
-        if (async_log)
+        kprintf("[BOOT] Starting async logger on CPU%d\n", cpu_id);
+        if (async_log) {
             serial_writer();
+        }
     }
     else if (cpu_id == 2)
     {
