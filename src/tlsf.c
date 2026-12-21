@@ -905,3 +905,39 @@ void * tlsf_init_with_memory(void *memory, uintptr_t size)
 
     return tlsf;
 }
+
+void tlsf_reset(void *t)
+{
+    tlsf_t *tlsf = t;
+
+    if (unlikely(!tlsf))
+        return;
+
+    if (tlsf->flags & TLSF_MULTITHREADING) {
+        spinlock_acquire(&tlsf->lock);
+    }
+
+    tlsf->free_size = 0;
+    tlsf->flbitmap = 0;
+    bzero(tlsf->slbitmap, sizeof(tlsf->slbitmap));
+    bzero(tlsf->matrix, sizeof(tlsf->matrix));
+
+    for (tlsf_area_t *area = tlsf->memory_area; area; area = area->next)
+    {
+        bhdr_t *guard = MEM_TO_BHDR(area);
+        bhdr_t *b = GET_NEXT_BHDR(guard, GET_SIZE(guard));
+        bhdr_t *bend = area->end;
+
+        /* One free block spanning everything between the area guard and the end sentinel */
+        SET_SIZE_AND_FLAGS(b, (uintptr_t)bend - (uintptr_t)b->mem, THIS_FREE | PREV_BUSY);
+
+        bend->header.prev = b;
+        bend->header.length = 0 | THIS_BUSY | PREV_FREE;
+
+        INSERT_FREE_BLOCK(tlsf, b);
+    }
+
+    if (tlsf->flags & TLSF_MULTITHREADING) {
+        spinlock_release(&tlsf->lock);
+    }
+}

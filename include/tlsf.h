@@ -19,6 +19,7 @@ void tlsf_free(void* handle, void* ptr);
 void* tlsf_realloc(void* handle, void* ptr, uintptr_t new_size);
 void *tlsf_realloc_aligned(void *t, void *ptr, uintptr_t new_size, uintptr_t align);
 void* tlsf_init_with_memory(void* memory, uintptr_t size);
+void tlsf_reset(void* handle);
 
 uintptr_t tlsf_get_total_size(void* memory);
 uintptr_t tlsf_get_free_size(void* memory);
@@ -40,6 +41,7 @@ public:
     void free(void* ptr) { tlsf_free(handle, ptr); }
     uintptr_t total_size() { return tlsf_get_total_size(handle); }
     uintptr_t free_size() { return tlsf_get_free_size(handle); }
+    void reset() { tlsf_reset(handle); }
 
 private:
     void *handle;
