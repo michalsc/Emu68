@@ -249,11 +249,11 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, SPRG[7])));
                 break;
             case 920:   /* JIT_CONTROL */
-                kprintf("[PPC] JIT_CONTROL written to, need update\n");
+                //kprintf("[PPC] JIT_CONTROL written to, need update\n");
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, JIT_CONTROL)));
                 break;
             case 921:   /* JIT_CONTROL_2 */
-                kprintf("[PPC] JIT_CONTROL2 written to, need update\n");
+                //kprintf("[PPC] JIT_CONTROL2 written to, need update\n");
                 tmp2 = GPR::allocate();
                 tc->emit({
                     /* Test if topmost bit was set, if not, skip causing m68k interrupt */
