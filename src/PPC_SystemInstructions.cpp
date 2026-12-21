@@ -971,8 +971,15 @@ int dcbi(PPCTranslatorContext *tc, uint32_t opcode)
         tc->emit(add_reg(base, reg_ra, reg_rb, LSL, 0));
     }
 
+    /*
+        The host cache line is 64 bytes, the PowerPC one 32. A plain DC IVAC would
+        discard dirty data in the neighbouring 32 bytes, which a real PowerPC never
+        touches, so the line is written back before it is invalidated. This differs
+        from a real dcbi only in that modified data in the block itself reaches
+        memory instead of being discarded.
+    */
     tc->emit({
-        dc_ivac(base)
+        dc_civac(base)
     });
     
     tc->advancePC(4);
