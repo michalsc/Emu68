@@ -1075,7 +1075,7 @@ void boot(void *dtree)
     /* Setup debug console on serial port */
     setup_serial();
 
-    kprintf("\033[2J[BOOT] Booting %s\n", bootstrapName);
+    kprintf("\033[2J\n[BOOT] Booting %s\n", bootstrapName);
     p = dt_find_property(dt_find_node("/"), "model");
     if (p) {
         kprintf("[BOOT] Machine: %s\n", p->op_value);

@@ -218,6 +218,75 @@ static void int_ftoa(char *buf, double value)
     int_itoa(buf, 10, exp, 0, 0, 0, 0, 0, 0, 0);
 }
 
+void kprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, ...);
+
+
+static inline uint64_t read_cntfrq(void)
+{
+    uint64_t v;
+    asm volatile("mrs %0, CNTFRQ_EL0" : "=r"(v));
+    return v & 0xffffffffULL;   /* only the low 32 bits are defined */
+}
+
+static inline uint64_t read_cntvct(void)
+{
+    uint64_t v;
+    asm volatile("isb; mrs %0, CNTVCT_EL0" : "=r"(v) :: "memory");
+    return v;
+}
+
+struct timestamp {
+    uint32_t sec;
+    uint32_t usec;
+};
+
+static inline void get_timestamp(struct timestamp *ts)
+{
+    uint64_t freq = read_cntfrq();
+    uint64_t cnt  = read_cntvct();
+
+    uint64_t sec = cnt / freq;
+    uint64_t rem = cnt - sec * freq;            /* rem < freq < 2^32 */
+
+    ts->sec  = (uint32_t)sec;
+    ts->usec = (uint32_t)((rem * 1000000ULL) / freq);   /* < 2^52, no overflow */
+}
+
+static inline uint64_t read_mpidr(void)
+{
+    uint64_t v;
+    asm volatile("mrs %0, MPIDR_EL1" : "=r"(v));
+    return v;
+}
+
+static inline uint32_t get_core_id(void)
+{
+    uint64_t mpidr = read_mpidr();
+
+    if (mpidr & (1ULL << 24))               /* MT=1: Aff0 is the thread, the core is in Aff1 */
+        return (mpidr >> 8) & 0xff;
+    else                                    /* MT=0: the core is in Aff0 */
+        return mpidr & 0xff;
+}
+
+void putc_proxy(putc_func putc_f, void *putc_data, char c)
+{
+    static bool need_timestamp = true;
+
+    if (need_timestamp && c != 0) {
+        need_timestamp = false;
+        struct timestamp ts;
+        get_timestamp(&ts);
+        kprintf_pc(putc_f, putc_data, "[%d:%04d.%06d] ", get_core_id(), ts.sec, ts.usec);
+    }
+
+    putc_f(putc_data, c);
+
+    if (c == '\n') {
+        need_timestamp = true;
+    }
+}
+
 void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
 {
     char tmpbuf[32];
@@ -242,7 +311,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
 
         if (c != '%')
         {
-            putc_f(putc_data, c);
+            putc_proxy(putc_f, putc_data, c);
         }
         else
         {
@@ -325,7 +394,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     return;
 
                 case '%':
-                    putc_f(putc_data, '%');
+                    putc_proxy(putc_f, putc_data, '%');
                     break;
 
                 case 'f':
@@ -333,7 +402,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     str = tmpbuf;
                     size_mod -= int_strlen(str);
                     while (*str) {
-                        putc_f(putc_data, *str++);
+                        putc_proxy(putc_f, putc_data, *str++);
                     }
                     break;
 
@@ -343,7 +412,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     str = tmpbuf;
                     size_mod -= int_strlen(str);
                     while (*str) {
-                        putc_f(putc_data, *str++);
+                        putc_proxy(putc_f, putc_data, *str++);
                     }
                     break;
 
@@ -373,13 +442,13 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     while(*str) {
-                        putc_f(putc_data, *str++);
+                        putc_proxy(putc_f, putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     break;
 
                 case 'u':
@@ -405,13 +474,13 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     while(*str) {
-                        putc_f(putc_data, *str++);
+                        putc_proxy(putc_f, putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     break;
 
                 case 'd':
@@ -441,13 +510,13 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     while(*str) {
-                        putc_f(putc_data, *str++);
+                        putc_proxy(putc_f, putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     break;
 
                 case 'o':
@@ -473,17 +542,17 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     while(*str) {
-                        putc_f(putc_data, *str++);
+                        putc_proxy(putc_f, putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     break;
 
                 case 'c':
-                    putc_f(putc_data, va_arg(args, int));
+                    putc_proxy(putc_f, putc_data, va_arg(args, int));
                     break;
 
                 case 's':
@@ -493,16 +562,16 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                             if (*str == 0)
                                 break;
                             else
-                                putc_f(putc_data, *str);
+                                putc_proxy(putc_f, putc_data, *str);
                             size_mod--;
                         } while(*str++ && --precision);
                         while (size_mod-- > 0)
-                            putc_f(putc_data, ' ');
+                            putc_proxy(putc_f, putc_data, ' ');
                     }
                     break;
 
                 default:
-                    putc_f(putc_data, c);
+                    putc_proxy(putc_f, putc_data, c);
                     break;
             }
         }
