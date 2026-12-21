@@ -258,6 +258,17 @@ static void __putc(void *data, char c)
     }
 }
 
+static void puts(const char *c)
+{
+    if (c)
+    {
+        while (*c)
+        {
+            __putc(NULL, *c++);
+        }
+    }
+}
+
 /* Height of an RLE logo, read from its header: width and height are 7-bit varints (bit 7 = more), as in rle_decode() */
 static uint32_t rle_logo_height(const uint8_t *logo_rle)
 {
@@ -432,18 +443,18 @@ void display_logo()
     switch(pistorm_model)
     {
         case PISTORM_MODEL_16:
-            kprintf_pc(__putc, NULL, "PiStorm16, ");
+            puts("PiStorm16, ");
             break;
         case PISTORM_MODEL_32:
-            kprintf_pc(__putc, NULL, "PiStorm32lite, ");
+            puts("PiStorm32lite, ");
             break;
     }
 #elif defined(PISTORM_CLASSIC)
-    kprintf_pc(__putc, NULL, "PiStorm Classic, ");
+    puts("PiStorm Classic, ");
 #endif
 #endif
     /* Print EMu68 version number and git sha. */
-    kprintf_pc(__putc, NULL, &VERSION_STRING[6]);
+    puts(&VERSION_STRING[6]);
     
     /* Reset test coordinates for further text printing (e.g. buptest) */
     text_x = 0;
