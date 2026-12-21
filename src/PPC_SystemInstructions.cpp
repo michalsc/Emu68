@@ -649,7 +649,7 @@ int wait(PPCTranslatorContext *tc, uint32_t opcode)
             tc->emit({
                 add64_immed(base, ctx, __builtin_offsetof(PPCState, INT64)),
                 ldxr64(base, tmp),
-                cbnz(tmp, 3),
+                cbnz_64(tmp, 3),
                 wfe(),
                 b(-3)
             });
