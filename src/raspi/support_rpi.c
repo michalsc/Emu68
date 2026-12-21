@@ -30,7 +30,7 @@ uint8_t *q_buffer;
 volatile uint64_t q_head;
 volatile uint64_t q_tail;
 spinlock_t q_lock;
-#define Q_SIZE (16*1024*1024)
+#define Q_SIZE (2*1024*1024)
 
 void q_push(uint8_t data)
 {
