@@ -738,7 +738,7 @@ static __used__ int EMIT_crxor(PPCTranslatorContext *tc, uint32_t opcode)
         GPR tmp = GPR::allocate();
         tc->emit({
             lsr(tmp, cr_reg, (31 - cra)),
-            orr_reg(tmp, tmp, cr_reg, LSR, (31 - crb)),
+            eor_reg(tmp, tmp, cr_reg, LSR, (31 - crb)),
             bfi(cr_reg, tmp, 31 - crd, 1)
         });
     }
