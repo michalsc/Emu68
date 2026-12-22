@@ -656,7 +656,9 @@ int wait(PPCTranslatorContext *tc, uint32_t opcode)
             tc->advancePC(4);
             tc->flushPC();
             tc->emitStop();
-            break; 
+
+            /* PC is already advanced and flushed, do not advance it again below */
+            return 1;
         }
         case 1: /* waitrsv: wait until the reservation (exclusive monitor) is lost */
             tc->emit(wfe());
