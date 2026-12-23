@@ -450,6 +450,20 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 904: /* CNTFRQ - Decrementer counter frequency */
                 tc->emit(mrs(reg_rd, sys_CNTFRQ_EL0));
                 break;
+            case 905: /* IDLELO - lower 32 bits of the time spent in wait/waitrsv (CNTPCT ticks) */
+                tmp = GPR::allocate();
+                tc->emit({
+                    ldr64_offset(tc->getCTX(), tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+                    mov_reg(reg_rd, tmp)
+                });
+                break;
+            case 906: /* IDLEHI - higher 32 bits of the time spent in wait/waitrsv (CNTPCT ticks) */
+                tmp = GPR::allocate();
+                tc->emit({
+                    ldr64_offset(tc->getCTX(), tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+                    lsr64(reg_rd, tmp, 32)
+                });
+                break;
                 
             default:
                 return -1;
