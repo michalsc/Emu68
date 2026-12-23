@@ -1400,7 +1400,7 @@ void EMIT_InjectDebugStringV(struct TranslatorContext *ctx, const char * restric
 
     *tmpptr = adr(0, (uintptr_t)ctx->tc_CodePtr - (uintptr_t)tmpptr);
 
-    vkprintf_pc(put_to_stream, &tmp, format, args);
+    vkprintf_raw(put_to_stream, &tmp, format, args);
 
     *(char*)tmp = 0;
 
