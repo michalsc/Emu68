@@ -640,18 +640,28 @@ int wait(PPCTranslatorContext *tc, uint32_t opcode)
     if (opcode & 0x039ff801) return -1;
 
     uint8_t wc = (opcode >> 21) & 3;
+    GPR timereg = GPR::allocate();
+    GPR tmp = GPR::allocate();
+    GPR ctx = tc->getCTX();
+    
+    tc->emit(mrs(timereg, sys_CNTPCT_EL0));
 
     switch (wc) {
         case 0: {
-            GPR ctx = tc->getCTX();
             GPR base = GPR::allocate();
-            GPR tmp = GPR::allocate();
             tc->emit({
                 add64_immed(base, ctx, __builtin_offsetof(PPCState, INT64)),
                 ldxr64(base, tmp),
                 cbnz_64(tmp, 3),
                 wfe(),
-                b(-3)
+                b(-3),
+
+                /* Account the time spent waiting, as for waitrsv below */
+                mrs(tmp, sys_CNTPCT_EL0),
+                sub64_reg(timereg, tmp, timereg, LSL, 0),
+                ldr64_offset(ctx, tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+                add64_reg(timereg, timereg, tmp, LSL, 0),
+                str64_offset(ctx, timereg, __builtin_offsetof(PPCState, IDLE_TIME))
             });
             tc->advancePC(4);
             tc->flushPC();
@@ -666,6 +676,14 @@ int wait(PPCTranslatorContext *tc, uint32_t opcode)
         default:
             return -1;
     }
+
+    tc->emit({
+        mrs(tmp, sys_CNTPCT_EL0),
+        sub64_reg(timereg, tmp, timereg, LSL, 0),
+        ldr64_offset(ctx, tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+        add64_reg(timereg, timereg, tmp, LSL, 0),
+        str64_offset(ctx, timereg, __builtin_offsetof(PPCState, IDLE_TIME))
+    });
 
     tc->advancePC(4);
 

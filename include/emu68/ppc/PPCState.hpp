@@ -54,6 +54,7 @@ struct PPCState
     uint32_t DAR;
     uint32_t DSISR;
 
+    uint64_t IDLE_TIME;
     uint64_t INSN_COUNT;
     uint32_t JIT_CACHE_MISS;
     uint32_t JIT_UNIT_COUNT;
