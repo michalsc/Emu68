@@ -1309,7 +1309,7 @@ void platform_report_stealth()
 
         kprintf("[BOOT] Stealth text at column %d, row %d (logo_h %d, display %dx%d)\n", text_x, text_y, logo_h, sz.width, sz.height);
 
-        kprintf_pc(__putc, NULL, "!!! STEALTH MODE !!!");
+        puts("!!! STEALTH MODE !!!");
 
         text_x = last_x;
         text_y = last_y;
