@@ -65,7 +65,7 @@ int my_vsnprintf(char *str, size_t size, const char *format, va_list ap)
     p.limit = size;
     p.written = 0;
 
-    vkprintf_pc(my_putc, &p, format, ap);
+    vkprintf_raw(my_putc, &p, format, ap);
 
     return p.written;
 }

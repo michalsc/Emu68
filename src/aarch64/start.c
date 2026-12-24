@@ -1892,6 +1892,10 @@ void M68K_StartEmu(void *addr, void *fdt)
         globals.disasm = true;
     }
 
+    if (dt_find_property(dt_find_node("/emu68/diag"), "debug-not-implemented")) {
+        globals.debug_not_implemented = true;
+    }
+
 
     /* Enable interpreter on start if requested through overlay */
     node = dt_find_node("/emu68/defaults");
