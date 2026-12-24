@@ -336,6 +336,15 @@ uint64_t z2_ram_base = 0;
 
 static uint32_t spoof_df0_id = 0;
 
+#ifdef BCM2712
+void bcm2712_reset_int_shadow(void)
+{
+    INT_shadow.INTENA = 0;
+    INT_shadow.INTREQ = 0;
+    INT_shadow.ARMPending = 0;
+}
+#endif
+
 // Amiga specific registers
 enum
 {
