@@ -45,6 +45,7 @@ struct PPCState
         } INT;
         volatile uint64_t INT64;
     };
+    uint64_t JIT_EPOCH;     /* Must follow INT64 immediately! */
 
     /* OEA */
     uint32_t MSR;

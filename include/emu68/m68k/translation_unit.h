@@ -100,15 +100,6 @@ struct ChainSlot
 
 #define CHAIN_EPOCH_NONE    0x8000000000000000ULL   /* never reached by JIT_EPOCH */
 
-/*
-    JIT_EPOCH is one 64-bit counter. Its upper half is the epoch of the translation units:
-    it advances when m68k code may have changed and every unit has to be verified again.
-    The lower half advances when units are removed. Links between units need the whole
-    value to be unchanged.
-*/
-#define JIT_EPOCH_UNITS(epoch)      ((uint32_t)((epoch) >> 32))
-#define JIT_EPOCH_NEXT_UNITS(epoch) (((epoch) | 0xffffffffULL) + 1)
-
 void M68K_PushReturnAddress(uint16_t *ret_addr);
 uint16_t *M68K_PopReturnAddress(uint8_t *success);
 void M68K_ResetReturnStack();

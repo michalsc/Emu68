@@ -66,22 +66,10 @@ namespace Emu68::PPC {
 
 #define REG_FPSCR    REG_FPSCR_VN,REG_FPSCR_SIZE,REG_FPSCR_POS
 
-#define EPOCH_VN 20
-#define EPOCH_SIZE TS_S
-#define EPOCH_POS 1
-#define EPOCH_ASM "v20.s[1]"
-
-#define EPOCH       EPOCH_VN,EPOCH_SIZE,EPOCH_POS
-
 #undef CTX_LAST_PC_VN
 #undef CTX_LAST_PC_SIZE
 #undef CTX_LAST_PC_POS
 #undef CTX_LAST_PC_ASM
-
-#define CTX_LAST_PC_VN 20
-#define CTX_LAST_PC_SIZE TS_S
-#define CTX_LAST_PC_POS 3
-#define CTX_LAST_PC_ASM "v20.s[3]"
 
 #undef CTX_POINTER_VN
 #undef CTX_POINTER_SIZE
@@ -105,7 +93,6 @@ namespace Emu68::PPC {
 
 #define CTX_POINTER     CTX_POINTER_VN,CTX_POINTER_SIZE,CTX_POINTER_POS
 #define CTX_INSN_COUNT  CTX_INSN_COUNT_VN,CTX_INSN_COUNT_SIZE,CTX_INSN_COUNT_POS
-#define CTX_LAST_PC     CTX_LAST_PC_VN,CTX_LAST_PC_SIZE,CTX_LAST_PC_POS
 
 #define GPR14_VN 22
 #define GPR14_SIZE TS_S
@@ -253,18 +240,17 @@ uint32_t *PopReturnAddress(uint8_t *success);
 void PushReturnAddress(uint32_t *ret_addr);
 #endif
 /* Utility inlines */
-static inline uint32_t GET_EPOCH()
-{
-    uint32_t epoch;
-    __asm__ volatile("mov %w0, " EPOCH_ASM :"=r"(epoch));
-    return epoch;
-}
-
 static inline struct PPCState *GET_HOST_CTX()
 {
     struct PPCState *ctx;
     __asm__ volatile("mov %0, " CTX_POINTER_ASM:"=r"(ctx));
     return ctx;
+}
+
+/* Epoch of the translation units, the upper half of JIT_EPOCH */
+static inline uint32_t GET_EPOCH()
+{
+    return JIT_EPOCH_UNITS(GET_HOST_CTX()->JIT_EPOCH);
 }
 
 /* Map between PPC integer/special purpose registers and AArch64 registers */

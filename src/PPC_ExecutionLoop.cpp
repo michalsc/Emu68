@@ -200,13 +200,6 @@ static inline uint32_t * FindUnitQuick()
     return nullptr;
 }
 
-static inline uint32_t getLastPC()
-{
-    uint32_t lastPC;
-    __asm__ volatile("mov %w0, " CTX_LAST_PC_ASM:"=r"(lastPC));
-    return lastPC;
-}
-
 static inline struct PPCState *getCTX()
 {
     struct PPCState *ctx;
@@ -214,14 +207,8 @@ static inline struct PPCState *getCTX()
     return ctx;
 }
 
-static inline void setLastPC(uint32_t pc)
-{
-    __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(pc));
-}
-
 void PPCMainLoop()
 {
-    uint32_t LastPC;
     struct PPCState *ctx = GET_HOST_CTX();
 
     cache.invalidateAll();
@@ -231,8 +218,6 @@ void PPCMainLoop()
     /* The JIT loop is running forever */
     while(1)
     {   
-        /* Load m68k context and last used PC counter into temporary register */ 
-        LastPC = getLastPC();
         ctx = GET_HOST_CTX();
 
 #ifndef PISTORM_ANY_MODEL
@@ -279,7 +264,6 @@ void PPCMainLoop()
                     - copy ILE bit to LE bit
                     - if IP is set, put vector into 0xfff0xxxx space
                     - Load PC with new address
-                    - reset LastPC to avoid short JIT path
                 */
 
                 /* Store SRR1 (MSR) and SRR0 (PC) */
@@ -298,75 +282,60 @@ void PPCMainLoop()
                 //ctx->MSR |= (ctx->MSR >> 16) & 1;
 
                 /* Set PC to new vector */
-                LastPC = 0xffffffff;
                 PC = vector;
             }
         }
 
-        /* The last PC is the same as currently set PC? */
-        if (LastPC == PC)
+        /* Find unit in the hashtable based on the PC value */
+        uint32_t *code = FindUnitQuick();
+
+        /* Unit exists ? */
+        if (likely(code != NULL))
         {
-            /* Jump to the code now */
+            /* This is the case, load entry point into x12 */
+            ARMCode = (void (*)())code;
+
             ARMCode();
+
+            /* Go back to beginning of the loop */
             continue;
         }
-        else
+
+        /* If we are that far there was no JIT unit found */
+        saveContext(ctx);
+
+        uint32_t copyPC = getCTX()->PC;
+
+        /* Perform search without testing Epoch */
+        PPCTranslationUnit *node = nullptr;
+        uint32_t hash = (copyPC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+        auto bucket = &ICache[hash];
+
+        /* Go through the list of translated units */
+        for(auto n: *bucket)
         {
-            /* Find unit in the hashtable based on the PC value */
-            uint32_t *code = FindUnitQuick();
-
-            /* Unit exists ? */
-            if (likely(code != NULL))
+            /* Check if unit is found */
+            if (n->ptu_PPCAddress == copyPC)
             {
-                /* Store m68k PC of corresponding ARM code in CTX_LAST_PC */
-                __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(PC));
-
-                /* This is the case, load entry point into x12 */
-                ARMCode = (void (*)())code;
-                
-                ARMCode();
-
-                /* Go back to beginning of the loop */
-                continue;
+                /* Node found, most likely Epoch broken */
+                node = ppcVerifyUnit(n);
+                break;
             }
+        }
 
-            /* If we are that far there was no JIT unit found */
-            saveContext(ctx);
-
-            uint32_t copyPC = getCTX()->PC;
-
-            /* Perform search without testing Epoch */
-            PPCTranslationUnit *node = nullptr;
-            uint32_t hash = (copyPC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
-            auto bucket = &ICache[hash];
-
-            /* Go through the list of translated units */
-            for(auto n: *bucket)
-            {
-                /* Check if unit is found */
-                if (n->ptu_PPCAddress == copyPC)
-                {
-                    /* Node found, most likely Epoch broken */
-                    node = ppcVerifyUnit(n);
-                    break;
-                }
-            }
-
-            if (node == NULL) {
-                /* Get the code. This never fails */
-                node = PPC_GetTranslationUnit((uint32_t *)(uintptr_t)copyPC);
-            }
+        if (node == NULL) {
+            /* Get the code. This never fails */
+            node = PPC_GetTranslationUnit((uint32_t *)(uintptr_t)copyPC);
+        }
 
 #if EMU68_USE_LRU
-            cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_HostEntryPoint);
+        cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_HostEntryPoint);
 #endif
-            /* Load CPU context */
-            loadContext(GET_HOST_CTX());
-            __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(PC));
-            /* Prepare ARM pointer in x12 and call it */
-            ARMCode = (void (*)())node->ptu_HostEntryPoint;
-            ARMCode();
-        }
+        /* Load CPU context */
+        loadContext(GET_HOST_CTX());
+        /* Prepare ARM pointer in x12 and call it */
+        ARMCode = (void (*)())node->ptu_HostEntryPoint;
+        ARMCode();
     }
 }
 
@@ -387,8 +356,6 @@ extern "C" void InitPPC()
 
     kprintf("[PPC] LRU Cache @ %p\n", &Emu68::PPC::cache);
 
-    asm volatile("mov " EPOCH_ASM ", %w0"::"r"(0));
-
     kprintf("[PPC] Setting up ICache\n");
 
     Emu68::PPC::local_translator.tc_CodeStart = (uint32_t *)Emu68::PPC::jit_ppc.malloc_aligned((JCCB_INSN_DEPTH_MASK + 1) * 16 * 64, 64);
@@ -406,9 +373,13 @@ extern "C" void InitPPC()
 extern struct M68KState * volatile __m68k_state;
 uint32_t ppc_boot_addr;
 
+uint64_t* ppc_counter_addr;
+
 extern "C" void StartupPPC()
 {
     static struct Emu68::PPC::PPCState ppc;
+
+    ppc_counter_addr = &ppc.IDLE_TIME;
 
     /* Init PPCState */
     bzero(&ppc, sizeof(ppc));

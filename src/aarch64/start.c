@@ -1788,6 +1788,8 @@ extern volatile unsigned char bus_lock;
 struct M68KState *__m68k_state;
 void MainLoop();
 
+uint64_t* m68k_counter_addr;
+
 void M68K_StartEmu(void *addr, void *fdt)
 {
     //void (*arm_code)();
@@ -1797,6 +1799,8 @@ void M68K_StartEmu(void *addr, void *fdt)
     uint32_t m68k_pc;
     uint64_t cnt1 = 0, cnt2 = 0;
 
+    m68k_counter_addr = &__m68k.IDLE_TIME;
+    
     cache_setup();
 
     M68K_InitializeCache();

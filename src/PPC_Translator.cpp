@@ -1978,8 +1978,9 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
                 ctx->JIT_UNIT_COUNT--;
             }
             ctx->JIT_CACHE_FREE = jit_ppc.free_size();
-            
-            __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0"::"r"(0xffffffff));
+
+            /* Units were removed, break the links between units */
+            ctx->JIT_EPOCH++;
         }
     } while(unit == NULL);
 
@@ -2124,6 +2125,9 @@ PPCTranslationUnit *ppcVerifyUnit(PPCTranslationUnit *unit)
 
             ctx->JIT_UNIT_COUNT--;
             ctx->JIT_CACHE_FREE = jit_ppc.free_size();
+
+            /* The unit was removed, break the links between units */
+            ctx->JIT_EPOCH++;
 
             unit = nullptr;
         }

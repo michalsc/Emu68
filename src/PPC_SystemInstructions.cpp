@@ -736,6 +736,7 @@ int icbi(PPCTranslatorContext *tc, uint32_t opcode)
     /* Sanity check */
     if (opcode & 0x03e00001) return -1;
 
+    GPR ctx = tc->getCTX();
     GPR base = GPR::allocate();
     GPR cnt = GPR::allocate();
     GPR fill = GPR::allocate();
@@ -775,13 +776,11 @@ int icbi(PPCTranslatorContext *tc, uint32_t opcode)
         subs_immed(cnt, cnt, 1),
         b_cc(A64_CC_NE, -2),
 
-        /* Clear last PC value so that a short path in JIT loop is avoided, fill register is already there */
-        mov_reg_to_simd(CTX_LAST_PC, fill),
-
-        /* Last but not least - increase epoch */
-        mov_simd_to_reg(cnt, EPOCH),
-        add_immed(cnt, cnt, 1),
-        mov_reg_to_simd(EPOCH, cnt),
+        /* Last but not least - increase epoch, same as JIT_EPOCH_NEXT_UNITS */
+        ldr64_offset(ctx, cnt, __builtin_offsetof(PPCState, JIT_EPOCH)),
+        orr64_immed(cnt, cnt, 32, 0, 1),
+        add64_immed(cnt, cnt, 1),
+        str64_offset(ctx, cnt, __builtin_offsetof(PPCState, JIT_EPOCH)),
     });
 
     tc->advancePC(4);
