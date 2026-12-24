@@ -110,6 +110,7 @@ static inline void wr8(uintptr_t iobase, uint8_t value) {
 }
 
 typedef void (*putc_func)(void *data, char c);
+void vkprintf_raw(putc_func putc_f, void *putc_data, const char * format, va_list args);
 void vkprintf_pc(putc_func putc_f, void *putc_data, const char * format, va_list args);
 void kprintf_pc(putc_func putc_f, void *putc_data, const char * format, ...);
 void vkprintf(const char * format, va_list args);

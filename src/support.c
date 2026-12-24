@@ -287,7 +287,8 @@ void putc_proxy(putc_func putc_f, void *putc_data, char c)
     }
 }
 
-void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
+/* The formatter alone: no timestamps. For text that goes into memory. */
+void vkprintf_raw(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
 {
     char tmpbuf[32];
     char c;
@@ -311,7 +312,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
 
         if (c != '%')
         {
-            putc_proxy(putc_f, putc_data, c);
+            putc_f(putc_data, c);
         }
         else
         {
@@ -394,7 +395,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     return;
 
                 case '%':
-                    putc_proxy(putc_f, putc_data, '%');
+                    putc_f(putc_data, '%');
                     break;
 
                 case 'f':
@@ -402,7 +403,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     str = tmpbuf;
                     size_mod -= int_strlen(str);
                     while (*str) {
-                        putc_proxy(putc_f, putc_data, *str++);
+                        putc_f(putc_data, *str++);
                     }
                     break;
 
@@ -412,7 +413,7 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     str = tmpbuf;
                     size_mod -= int_strlen(str);
                     while (*str) {
-                        putc_proxy(putc_f, putc_data, *str++);
+                        putc_f(putc_data, *str++);
                     }
                     break;
 
@@ -442,13 +443,13 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     while(*str) {
-                        putc_proxy(putc_f, putc_data, *str++);
+                        putc_f(putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     break;
 
                 case 'u':
@@ -474,13 +475,13 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     while(*str) {
-                        putc_proxy(putc_f, putc_data, *str++);
+                        putc_f(putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     break;
 
                 case 'd':
@@ -510,13 +511,13 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     while(*str) {
-                        putc_proxy(putc_f, putc_data, *str++);
+                        putc_f(putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     break;
 
                 case 'o':
@@ -542,17 +543,17 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     size_mod -= int_strlen(str);
                     if (!leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     while(*str) {
-                        putc_proxy(putc_f, putc_data, *str++);
+                        putc_f(putc_data, *str++);
                     }
                     if (leftalign)
                         while(size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     break;
 
                 case 'c':
-                    putc_proxy(putc_f, putc_data, va_arg(args, int));
+                    putc_f(putc_data, va_arg(args, int));
                     break;
 
                 case 's':
@@ -562,20 +563,38 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                             if (*str == 0)
                                 break;
                             else
-                                putc_proxy(putc_f, putc_data, *str);
+                                putc_f(putc_data, *str);
                             size_mod--;
                         } while(*str++ && --precision);
                         while (size_mod-- > 0)
-                            putc_proxy(putc_f, putc_data, ' ');
+                            putc_f(putc_data, ' ');
                     }
                     break;
 
                 default:
-                    putc_proxy(putc_f, putc_data, c);
+                    putc_f(putc_data, c);
                     break;
             }
         }
     } while(c != 0);
+}
+
+struct proxy_data {
+    putc_func putc_f;
+    void *putc_data;
+};
+
+static void putc_with_timestamp(void *data, char c)
+{
+    struct proxy_data *p = data;
+    putc_proxy(p->putc_f, p->putc_data, c);
+}
+
+/* The formatter with a timestamp at the start of every line */
+void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
+{
+    struct proxy_data p = { putc_f, putc_data };
+    vkprintf_raw(putc_with_timestamp, &p, format, args);
 }
 
 void kprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, ...)
@@ -700,7 +719,7 @@ void sprintf(char *buf, const char * restrict format, ...)
 {
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putc_s, &buf, format, v);
+    vkprintf_raw(putc_s, &buf, format, v);
     va_end(v);
 }
 
@@ -710,7 +729,7 @@ void __sprintf_chk(char *buf, int flag, size_t strlen, const char *format, ...)
     (void)strlen;
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putc_s, &buf, format, v);
+    vkprintf_raw(putc_s, &buf, format, v);
     va_end(v);
 }
 
@@ -720,7 +739,7 @@ void __snprintf_chk(char *buf, size_t, int flag, size_t strlen, const char *form
     (void)strlen;
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putc_s, &buf, format, v);
+    vkprintf_raw(putc_s, &buf, format, v);
     va_end(v);
 }
 
