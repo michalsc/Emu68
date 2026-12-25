@@ -398,7 +398,7 @@ extern struct M68KState * volatile __m68k_state;
 uint32_t ppc_boot_addr;
 
 #if EMU68_HOUSEKEEPER_STATS
-uint64_t* ppc_counter_addr;
+volatile uint64_t* ppc_counter_addr;
 #endif
 
 extern "C" void StartupPPC()
