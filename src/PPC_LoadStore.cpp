@@ -203,7 +203,8 @@ int stbux(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
 
-    if (ra == 0 || ra == rs) return -1;
+    /* It is illegal to have Ra = 0. Rs = Ra is valid, the old value of Ra is stored */
+    if (ra == 0) return -1;
 
     GPR reg_rd = tc->mapGPRForRead(rs);
     GPR reg_rb = tc->mapGPRForRead(rb);
@@ -253,7 +254,8 @@ int sthux(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
 
-    if (ra == 0 || ra == rs) return -1;
+    /* It is illegal to have Ra = 0. Rs = Ra is valid, the old value of Ra is stored */
+    if (ra == 0) return -1;
 
     GPR reg_rd = tc->mapGPRForRead(rs);
     GPR reg_rb = tc->mapGPRForRead(rb);
@@ -303,7 +305,8 @@ int stwux(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
 
-    if (ra == 0 || ra == rs) return -1;
+    /* It is illegal to have Ra = 0. Rs = Ra is valid, the old value of Ra is stored */
+    if (ra == 0) return -1;
 
     GPR reg_rd = tc->mapGPRForRead(rs);
     GPR reg_rb = tc->mapGPRForRead(rb);
