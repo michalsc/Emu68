@@ -168,6 +168,7 @@ int mtfsfix(PPCTranslatorContext *tc, uint32_t opcode);
 int mtfsb0x(PPCTranslatorContext *tc, uint32_t opcode);
 int mtfsb1x(PPCTranslatorContext *tc, uint32_t opcode);
 
+int emitIllegalInstruction(PPCTranslatorContext *tc);
 int mftb(PPCTranslatorContext *tc, uint32_t opcode);
 int mtspr(PPCTranslatorContext *tc, uint32_t opcode);
 int mfspr(PPCTranslatorContext *tc, uint32_t opcode);
