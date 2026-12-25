@@ -534,9 +534,11 @@ int tw(PPCTranslatorContext *tc, uint32_t opcode)
         locations[number_of_cases++] = tc->tc_CodePtr - 1;
     }
 
-    uint32_t *exit_code_start = tc->tc_CodePtr;
+    /* The exception path is executed conditionally, it must not change state of the main path */
+    uint32_t *exit_code_start = tc->save();
     tc->emitException(0x700);
-    uint32_t *exit_code_end = tc->tc_CodePtr;
+    uint32_t *exit_code_end = tc->restore();
+    tc->tc_CodePtr = exit_code_end;
 
     /* Insert additional exit points */
     for (int i=0; i < number_of_cases; i++) {
@@ -625,9 +627,11 @@ int twi(PPCTranslatorContext *tc, uint32_t opcode)
         locations[number_of_cases++] = tc->tc_CodePtr - 1;
     }
 
-    uint32_t *exit_code_start = tc->tc_CodePtr;
+    /* The exception path is executed conditionally, it must not change state of the main path */
+    uint32_t *exit_code_start = tc->save();
     tc->emitException(0x700);
-    uint32_t *exit_code_end = tc->tc_CodePtr;
+    uint32_t *exit_code_end = tc->restore();
+    tc->tc_CodePtr = exit_code_end;
 
     /* Insert additional exit points */
     for (int i=0; i < number_of_cases; i++) {
