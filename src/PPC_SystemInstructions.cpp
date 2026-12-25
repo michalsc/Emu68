@@ -160,7 +160,7 @@ static bool isWritableSPR(uint32_t spr)
     Raise program exception at the current instruction and end the unit. No register may be mapped
     for the instruction before, otherwise its target would be modified.
 */
-static int emitIllegalInstruction(PPCTranslatorContext *tc)
+int emitIllegalInstruction(PPCTranslatorContext *tc)
 {
     tc->flushPC();
     tc->emitException(0x700);

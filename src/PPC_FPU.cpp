@@ -114,14 +114,14 @@ static int arithmetic(PPCTranslatorContext *tc, Opcode opcode, uint32_t (*op)(ui
     uint8_t rb = mul ? opcode.u8(21, 25) : opcode.u8(16, 20);
     uint8_t rc = opcode.u8(31, 31);
 
-    FPR reg_ra = tc->mapFPRForRead(ra);
-    FPR reg_rb = tc->mapFPRForRead(rb);
-    FPR reg_rd = tc->mapFPRForWrite(rd);
-
     if (rc) {
         kprintf("%s. not supported yet!", name);
         return -1;
     }
+
+    FPR reg_ra = tc->mapFPRForRead(ra);
+    FPR reg_rb = tc->mapFPRForRead(rb);
+    FPR reg_rd = tc->mapFPRForWrite(rd);
 
 #if PPC_NAN_PROPAGATION
     FPR result = FPR::allocate();
@@ -146,15 +146,15 @@ static int multiplyAdd(PPCTranslatorContext *tc, Opcode opcode, bool subtract, b
     uint8_t rc = opcode.u8(21, 25);
     uint8_t c = opcode.u8(31, 31);
 
-    FPR reg_ra = tc->mapFPRForRead(ra);
-    FPR reg_rb = tc->mapFPRForRead(rb);
-    FPR reg_rc = tc->mapFPRForRead(rc);
-    FPR reg_rd = tc->mapFPRForWrite(rd);
-
     if (c) {
         kprintf("%s. not supported yet!", name);
         return -1;
     }
+
+    FPR reg_ra = tc->mapFPRForRead(ra);
+    FPR reg_rb = tc->mapFPRForRead(rb);
+    FPR reg_rc = tc->mapFPRForRead(rc);
+    FPR reg_rd = tc->mapFPRForWrite(rd);
 
 #if PPC_NAN_PROPAGATION
     FPR result = FPR::allocate();
@@ -187,13 +187,13 @@ static int unary(PPCTranslatorContext *tc, Opcode opcode, uint32_t illegal, cons
     uint8_t rb = opcode.u8(16, 20);
     uint8_t rc = opcode.u8(31, 31);
 
-    FPR reg_rb = tc->mapFPRForRead(rb);
-    FPR reg_rd = tc->mapFPRForWrite(rd);
-
     if (rc) {
         kprintf("%s. not supported yet!", name);
         return -1;
     }
+
+    FPR reg_rb = tc->mapFPRForRead(rb);
+    FPR reg_rd = tc->mapFPRForWrite(rd);
 
     emit(tc, reg_rd, reg_rb);
 
@@ -380,13 +380,13 @@ int fmrx(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rb = (opcode >> 11) & 31;
     uint8_t rc = opcode & 1;
 
-    FPR reg_rb = tc->mapFPRForRead(rb);
-    FPR reg_rd = tc->mapFPRForWrite(rd);
-
     if (rc) {
         kprintf("fmr. not supported yet!");
         return -1;
     }
+
+    FPR reg_rb = tc->mapFPRForRead(rb);
+    FPR reg_rd = tc->mapFPRForWrite(rd);
 
     tc->emit(fcpyd(reg_rd, reg_rb));
 
@@ -471,15 +471,15 @@ int fselx(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rc = (opcode >> 6) & 31;
     uint8_t c = opcode & 1;
 
-    FPR reg_ra = tc->mapFPRForRead(ra);
-    FPR reg_rb = tc->mapFPRForRead(rb);
-    FPR reg_rc = tc->mapFPRForRead(rc);
-    FPR reg_rd = tc->mapFPRForWrite(rd);
-
     if (c) {
         kprintf("fsel. not supported yet!");
         return -1;
     }
+
+    FPR reg_ra = tc->mapFPRForRead(ra);
+    FPR reg_rb = tc->mapFPRForRead(rb);
+    FPR reg_rc = tc->mapFPRForRead(rc);
+    FPR reg_rd = tc->mapFPRForWrite(rd);
 
     tc->emit({
         fcmpzd(reg_ra),
@@ -500,14 +500,14 @@ int mffsx(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t rc = opcode & 1;
 
-    FPR reg_rd = tc->mapFPRForWrite(rd);
-    GPR reg_fpscr = tc->mapGPRForRead(FPSCRn);
-    GPR tmp = GPR::allocate();
-
     if (rc) {
         kprintf("mffs. not supported yet!");
         return -1;
     }
+
+    FPR reg_rd = tc->mapFPRForWrite(rd);
+    GPR reg_fpscr = tc->mapGPRForRead(FPSCRn);
+    GPR tmp = GPR::allocate();
 
     tc->emit({
         mov_reg(tmp, reg_fpscr),

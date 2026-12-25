@@ -1525,7 +1525,11 @@ static inline int EmitINSN(PPCTranslatorContext *tc)
         disasm_print_ppc_only(tc->getPC());
         #endif
 
-        while(1);
+        /*
+            As on real PowerPC, illegal and unimplemented instructions raise program exception. Emit
+            function which returns -1 shall do it before it maps any register for write.
+        */
+        count = Emit::emitIllegalInstruction(tc);
     }
 
     return count;
