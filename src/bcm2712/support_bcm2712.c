@@ -532,9 +532,9 @@ static void bcm2712_display_logo(void) {
         }
         tlsf_free(tlsf, pistormlogo);
     }
-    kprintf_pc(bcm2712_fb_putc, NULL, "%s", board_prefix);
+    for (const char *p = board_prefix; *p; p++) bcm2712_fb_putc(NULL, *p);
 #endif
-    kprintf_pc(bcm2712_fb_putc, NULL, "%s", &VERSION_STRING[6]);
+    for (const char *p = &VERSION_STRING[6]; *p; p++) bcm2712_fb_putc(NULL, *p);
     g_text_x = 0;
     g_text_y = 0;
 
