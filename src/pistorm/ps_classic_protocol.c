@@ -9,7 +9,7 @@
 #define PS_PROTOCOL_IMPL
 
 #include <stdint.h>
-
+#include <emu68/stats.h>
 #include "config.h"
 #include "support.h"
 #include "tlsf.h"
@@ -876,6 +876,9 @@ void ps_housekeeper()
     for(;;) {
         if (housekeeper_enabled)
         {
+#if EMU68_HOUSEKEEPER_STATS
+            CheckStats();
+#endif
             uint32_t pin = LE32(*(gpio + 13));
             __m68k_state->INTF.IPL = (pin & (1 << PIN_IPL_ZERO)) ? 0 : 1;
 

@@ -9,7 +9,7 @@
 #undef PS_PROTOCOL_IMPL
 
 #include <stdint.h>
-
+#include <emu68/stats.h>
 #include "config.h"
 #include "support.h"
 #include "tlsf.h"
@@ -2250,6 +2250,10 @@ void ps_housekeeper()
 
         if (housekeeper_enabled)
         {
+#if EMU68_HOUSEKEEPER_STATS
+            CheckStats();
+#endif
+
             uint32_t pin = LE32(GPIO->GPLEV0);
 #if 0
             static uint64_t last_stats_shown = 0;

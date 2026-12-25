@@ -83,4 +83,6 @@
 #define EMU68_LOG_FETCHES       0
 #define EMU68_LOG_USES          0
 
+#define EMU68_HOUSEKEEPER_STATS 0
+
 #endif /* _CONFIG_H */

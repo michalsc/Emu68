@@ -1788,7 +1788,9 @@ extern volatile unsigned char bus_lock;
 struct M68KState *__m68k_state;
 void MainLoop();
 
-uint64_t* m68k_counter_addr;
+#if EMU68_HOUSEKEEPER_STATS
+volatile uint64_t* m68k_counter_addr;
+#endif
 
 void M68K_StartEmu(void *addr, void *fdt)
 {
@@ -1799,8 +1801,10 @@ void M68K_StartEmu(void *addr, void *fdt)
     uint32_t m68k_pc;
     uint64_t cnt1 = 0, cnt2 = 0;
 
+#if EMU68_HOUSEKEEPER_STATS
     m68k_counter_addr = &__m68k.IDLE_TIME;
-    
+#endif
+
     cache_setup();
 
     M68K_InitializeCache();
@@ -2006,3 +2010,49 @@ __asm__ volatile(
     kprintf("[JIT] Number of m68k instructions executed (rough): %lld\n", __m68k.INSN_COUNT);
     kprintf("[JIT] Number of ARM cpu cycles consumed: %lld\n", cnt2 - cnt1);
 }
+
+#if EMU68_HOUSEKEEPER_STATS
+static int busy_permille(uint64_t idle, uint64_t period)
+{
+    if (idle > period)
+        idle = period;
+
+    return 1000 - (int)(idle * 1000 / period);
+}
+
+void CheckStats()
+{
+    extern volatile uint64_t *ppc_counter_addr;
+    extern volatile uint64_t *m68k_counter_addr;
+    static uint64_t t0, ppc_idle0, m68k_idle0;
+    static int have_baseline;
+    uint64_t t1, frq;
+
+    if (!ppc_counter_addr || !m68k_counter_addr) {
+        have_baseline = 0;
+        return;
+    }
+
+    asm volatile("mrs %0, CNTFRQ_EL0":"=r"(frq));
+    asm volatile("mrs %0, CNTPCT_EL0":"=r"(t1));
+
+    if (have_baseline && t1 - t0 < frq)
+        return;
+
+    uint64_t ppc_idle1 = *ppc_counter_addr;
+    uint64_t m68k_idle1 = *m68k_counter_addr;
+
+    if (have_baseline) {
+        int m68k = busy_permille(m68k_idle1 - m68k_idle0, t1 - t0);
+        int ppc = busy_permille(ppc_idle1 - ppc_idle0, t1 - t0);
+
+        kprintf("[HKEEP] M68k busy: %03d.%d, PPC busy: %03d.%d\n",
+                m68k / 10, m68k % 10, ppc / 10, ppc % 10);
+    }
+
+    ppc_idle0 = ppc_idle1;
+    m68k_idle0 = m68k_idle1;
+    t0 = t1;
+    have_baseline = 1;
+}
+#endif

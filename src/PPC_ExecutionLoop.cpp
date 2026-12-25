@@ -373,13 +373,17 @@ extern "C" void InitPPC()
 extern struct M68KState * volatile __m68k_state;
 uint32_t ppc_boot_addr;
 
+#if EMU68_HOUSEKEEPER_STATS
 uint64_t* ppc_counter_addr;
+#endif
 
 extern "C" void StartupPPC()
 {
     static struct Emu68::PPC::PPCState ppc;
 
+#if EMU68_HOUSEKEEPER_STATS
     ppc_counter_addr = &ppc.IDLE_TIME;
+#endif
 
     /* Init PPCState */
     bzero(&ppc, sizeof(ppc));
