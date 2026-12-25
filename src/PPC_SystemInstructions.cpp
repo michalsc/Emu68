@@ -99,6 +99,76 @@ SupervisorCheck::~SupervisorCheck()
     }
 }
 
+/*
+    PowerPC 750 raises the program exception for every SPR (or TBR) it does not know. Emu68 does
+    the same, regardless of the privilege level.
+
+    The functions below return true for registers which are either implemented by Emu68, or exist
+    in PowerPC 750. The latter do not raise an exception even if they are not implemented: such
+    registers read as zero, writes to them are ignored.
+*/
+static bool isReadableSPR(uint32_t spr)
+{
+    switch (spr) {
+        case 1:             /* XER */
+        case 8:             /* LR */
+        case 9:             /* CTR */
+        case 18:            /* DSISR */
+        case 19:            /* DAR */
+        case 22:            /* DEC */
+        case 25:            /* SDR1 - not implemented */
+        case 26:            /* SRR0 */
+        case 27:            /* SRR1 */
+        case 272 ... 279:   /* SPRG0..SPRG7 */
+        case 282:           /* EAR - not implemented */
+        case 287:           /* PVR */
+        case 528 ... 543:   /* IBAT0..IBAT3, DBAT0..DBAT3 - not implemented */
+        case 900 ... 906:   /* Emu68 counters */
+        case 916 ... 921:   /* Emu68 JIT status and control */
+        case 936 ... 943:   /* Performance monitor, user access - not implemented */
+        case 944:           /* BASE */
+        case 952 ... 959:   /* Performance monitor - not implemented */
+        case 1008:          /* HID0 - not implemented */
+        case 1009:          /* HID1 - not implemented */
+        case 1010:          /* IABR - not implemented */
+        case 1013:          /* DABR - not implemented */
+        case 1017:          /* L2CR - not implemented */
+        case 1019:          /* ICTC - not implemented */
+        case 1020 ... 1022: /* THRM1..THRM3 - not implemented */
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool isWritableSPR(uint32_t spr)
+{
+    switch (spr) {
+        case 284:           /* TBL - not implemented */
+        case 285:           /* TBU - not implemented */
+            return true;
+        case 900 ... 906:   /* Read only on user level, there is no such register for mtspr */
+        case 936 ... 943:
+            return false;
+        default:
+            /* Writes to privileged read only registers are ignored, as for PVR in PowerPC 750 */
+            return isReadableSPR(spr);
+    }
+}
+
+/*
+    Raise program exception at the current instruction and end the unit. No register may be mapped
+    for the instruction before, otherwise its target would be modified.
+*/
+static int emitIllegalInstruction(PPCTranslatorContext *tc)
+{
+    tc->flushPC();
+    tc->emitException(0x700);
+    tc->emitStop();
+
+    return 1;
+}
+
 int mftb(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */
@@ -110,7 +180,7 @@ int mftb(PPCTranslatorContext *tc, uint32_t opcode)
     /* tbr is a split field, fix it */
     tbr = ((tbr >> 5) & 0x1f) | ((tbr & 0x1f) << 5);
 
-    if (tbr != 268 && tbr != 269) return -1;
+    if (tbr != 268 && tbr != 269) return emitIllegalInstruction(tc);
 
     GPR reg_rd = tc->mapGPRForWrite(rd);
     GPR tmp = GPR::allocate();
@@ -185,6 +255,8 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rs = (opcode >> 21) & 31;
     /* tbr is a split field, fix it */
     spr = ((spr >> 5) & 0x1f) | ((spr & 0x1f) << 5);
+
+    if (!isWritableSPR(spr)) return emitIllegalInstruction(tc);
 
     GPR reg_rs = tc->mapGPRForRead(rs);
 
@@ -270,6 +342,8 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 944:   /* BASE */
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, BASEREG)));
                 break;
+            default:    /* Read only or not implemented, ignore */
+                break;
         }
 
         tc->advancePC(4);
@@ -315,6 +389,8 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rd = (opcode >> 21) & 31;
     /* tbr is a split field, fix it */
     spr = ((spr >> 5) & 0x1f) | ((spr & 0x1f) << 5);
+
+    if (!isReadableSPR(spr)) return emitIllegalInstruction(tc);
 
     if (spr & 0x10)
     {
@@ -391,6 +467,9 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 944:   /* BASE */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, BASEREG)));
                 break;
+            default:    /* Not implemented, reads as zero */
+                tc->emit(mov_immed_u16(reg_rd, 0, 0));
+                break;
         }
 
         tc->advancePC(4);
@@ -464,9 +543,9 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                     lsr64(reg_rd, tmp, 32)
                 });
                 break;
-                
-            default:
-                return -1;
+            default:    /* Not implemented, reads as zero */
+                tc->emit(mov_immed_u16(reg_rd, 0, 0));
+                break;
         }
     }
 
