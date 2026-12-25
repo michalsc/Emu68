@@ -90,7 +90,7 @@ public:
     void flushPC();
     void resetOffsetPC() { tc_pc_rel = 0; }
     void emitException(uint16_t type);
-    void emitLocalExit(uint32_t insn_fixup);
+    bool emitLocalExit(uint32_t insn_fixup, uint32_t *target = nullptr);
     void storeDirtyGPRs();
     void storeDirtyFPRs();
     GPR tryCTX() const { return GPR(reg_ctx); }

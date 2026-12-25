@@ -23,6 +23,12 @@
 
 namespace Emu68::PPC {
 
+/*
+    Fixup of an exit block which loops back to the start of its unit. The cbz to be adjusted is
+    always the second last instruction of the block, fixup location is not used.
+*/
+#define FIXUP_LOOP  0x0000100b
+
 #define REG_PC      18
 #define REG_LR      28
 #define REG_CTR     29

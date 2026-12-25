@@ -68,9 +68,23 @@ void PPCTranslatorContext::emitException(uint16_t type)
     emit(bx_lr());
 }
 
-void PPCTranslatorContext::emitLocalExit(uint32_t insn_fixup)
+/*
+    Leave the unit with the PPC context in sync. If target, the PPC address this exit leads to, is
+    known and equal to the start of the unit, the code loops back there as long as no interrupt is
+    pending. Returns true in that case, the caller has to add FIXUP_LOOP to the exit block.
+
+    Allocates CTX, therefore it shall be used between save() and restore() only.
+*/
+bool PPCTranslatorContext::emitLocalExit(uint32_t insn_fixup, uint32_t *target)
 {
+    const bool inner_loop = target != nullptr && target == tc_PPCCodeStart;
+    uint8_t int_reg = 0xff;
+
     flushAllGPRs();
+
+    /* Get context here, flushAllFPRs can use it too */
+    if (inner_loop)
+        getCTX();
 
 #if EMU68_INSN_COUNTER
     uint8_t icnt_reg = allocARMRegister();
@@ -80,6 +94,12 @@ void PPCTranslatorContext::emitLocalExit(uint32_t insn_fixup)
     flushAllFPRs();
 
     flushPC();
+
+    if (inner_loop)
+    {
+        int_reg = allocARMRegister();
+        emit(ldr64_offset(getCTX(), int_reg, __builtin_offsetof(PPCState, INT64)));
+    }
 
 #if EMU68_INSN_COUNTER
     emit({
@@ -91,7 +111,16 @@ void PPCTranslatorContext::emitLocalExit(uint32_t insn_fixup)
     (void)insn_fixup;
 #endif
 
+    if (inner_loop)
+    {
+        /* Offset will be set when the exit block is appended to the unit */
+        emit(cbz_64(int_reg, 0));
+        freeARMRegister(int_reg);
+    }
+
     emit(bx_lr());
+
+    return inner_loop;
 }
 
 void PPCTranslatorContext::storeDirtyFPRs()

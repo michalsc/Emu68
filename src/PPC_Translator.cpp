@@ -375,6 +375,7 @@ static __used__ int EMIT_bcx(PPCTranslatorContext *tc, uint32_t opcode)
         }
     } else {
         uint8_t success_condition;
+        uint32_t *other_pc;
         bool use_tbz = false;
 
         /* BO[2] == 0 - decrement CTR and set condition */
@@ -413,10 +414,12 @@ static __used__ int EMIT_bcx(PPCTranslatorContext *tc, uint32_t opcode)
         if (take_branch)
         {
             success_condition ^= 1;
+            other_pc = tc->getPC() + 1;
             tc->setPC((uint32_t *)(uintptr_t)branch_target);
         }
         else
         {
+            other_pc = (uint32_t *)(uintptr_t)branch_target;
             tc->setPC(tc->getPC() + 1);
         }
 
@@ -472,7 +475,7 @@ static __used__ int EMIT_bcx(PPCTranslatorContext *tc, uint32_t opcode)
         }
 
         /* Insert local exit */
-        tc->emitLocalExit(1);
+        bool inner_loop = tc->emitLocalExit(1, other_pc);
         
         uint32_t *exit_code_end = tc->restore();
         tc->tc_CodePtr = exit_code_end;
@@ -480,8 +483,13 @@ static __used__ int EMIT_bcx(PPCTranslatorContext *tc, uint32_t opcode)
         /* Insert fixup location */
         tc->emit({ 
             (uint32_t)(exit_code_end - jump_location),
-            fixup_type,
-            1,
+            fixup_type
+        });
+
+        if (inner_loop) tc->emit({ 0, FIXUP_LOOP });
+
+        tc->emit({
+            inner_loop ? 2U : 1U,
             (uint32_t)(exit_code_end - exit_code_start),
             INSN_TO_LE(MARKER_EXIT_BLOCK)
         });
@@ -809,6 +817,8 @@ static __used__ int EMIT_bclrx(PPCTranslatorContext *tc, uint32_t opcode)
         uint8_t success_condition;
         GPR tmp = GPR::allocate();
         uint32_t *last_pc = return_stack.pop(&success);
+        /* Target of the exit is known only if branch is considered taken */
+        uint32_t *other_pc = take_branch ? tc->getPC() + 1 : nullptr;
         int8_t pc_offset = 4;
         
         return_stack.reset();
@@ -948,7 +958,7 @@ static __used__ int EMIT_bclrx(PPCTranslatorContext *tc, uint32_t opcode)
         tc->resetOffsetPC();
 
         /* Insert local exit */
-        tc->emitLocalExit(1);
+        bool inner_loop = tc->emitLocalExit(1, other_pc);
         
         uint32_t *exit_code_end = tc->restore();
         tc->tc_CodePtr = exit_code_end;
@@ -956,8 +966,13 @@ static __used__ int EMIT_bclrx(PPCTranslatorContext *tc, uint32_t opcode)
         /* Insert fixup location */
         tc->emit({ 
             (uint32_t)(exit_code_end - jump_location),
-            fixup_type,
-            1,
+            fixup_type
+        });
+
+        if (inner_loop) tc->emit({ 0, FIXUP_LOOP });
+
+        tc->emit({
+            inner_loop ? 2U : 1U,
             (uint32_t)(exit_code_end - exit_code_start),
             INSN_TO_LE(MARKER_EXIT_BLOCK)
         });
@@ -1852,6 +1867,16 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
                     op |= ((old_end - eb->eb_Fixup[i].location) & 0x3fff) << 5;
                     *eb->eb_Fixup[i].location = I32(op);
                     break;
+
+                case FIXUP_LOOP:
+                {
+                    uint32_t *cbz = local_translator.tc_CodePtr - 2;
+                    op = I32(*cbz);
+                    op &= ~(0x7ffff << 5);
+                    op |= ((local_translator.tc_CodeStart - cbz) & 0x7ffff) << 5;
+                    *cbz = I32(op);
+                    break;
+                }
 
                 default:
                     kprintf("[PPC] I don't know how to deal with fixup type 0x%08x\n", eb->eb_Fixup[i].type);
