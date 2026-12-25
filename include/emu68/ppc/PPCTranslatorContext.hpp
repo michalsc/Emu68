@@ -44,6 +44,7 @@ class PPCTranslatorContext : public TranslatorContext {
     uint8_t reg_ctx;
     uint32_t gpr_tmp_pool;
     uint32_t fpr_tmp_pool;
+    bool tc_target_known;
 
     List<RegisterNode> free_pool;
     List<RegisterNode> gpr_lru;
@@ -67,7 +68,7 @@ class PPCTranslatorContext : public TranslatorContext {
     void purgeFlushStore();
 
 public:
-    PPCTranslatorContext() : TranslatorContext(), tc_pc_rel(0), reg_ctx(0xff) {
+    PPCTranslatorContext() : TranslatorContext(), tc_pc_rel(0), reg_ctx(0xff), tc_target_known(false) {
         for (int i=0; i < 64; i++) free_pool.addHead(&rn[i]);
     }
 
@@ -91,6 +92,12 @@ public:
     void resetOffsetPC() { tc_pc_rel = 0; }
     void emitException(uint16_t type);
     bool emitLocalExit(uint32_t insn_fixup, uint32_t *target = nullptr);
+    void emitChainJump(uint32_t *target);
+
+    /* The unit stops at PC which is known at the translation time, its end can be chained */
+    void emitStopAtKnownPC() { tc_target_known = true; emitStop(); }
+    bool isTargetKnown() const { return tc_target_known; }
+    void resetTargetKnown() { tc_target_known = false; }
     void storeDirtyGPRs();
     void storeDirtyFPRs();
     GPR tryCTX() const { return GPR(reg_ctx); }

@@ -58,4 +58,6 @@
 #define JIT_EPOCH_UNITS(epoch)      ((uint32_t)((epoch) >> 32))
 #define JIT_EPOCH_NEXT_UNITS(epoch) (((epoch) | 0xffffffffULL) + 1)
 
+#define CHAIN_EPOCH_NONE    0x8000000000000000ULL   /* never reached by JIT_EPOCH */
+
 #endif /* EMU68_JIT_CONTROL_H */

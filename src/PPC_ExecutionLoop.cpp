@@ -210,6 +210,10 @@ static inline struct PPCState *getCTX()
 void PPCMainLoop()
 {
     struct PPCState *ctx = GET_HOST_CTX();
+#if EMU68_PPC_CHAINING
+    ChainSlot *slot = nullptr;
+    uint64_t slot_epoch = 0;
+#endif
 
     cache.invalidateAll();
 
@@ -289,53 +293,73 @@ void PPCMainLoop()
         /* Find unit in the hashtable based on the PC value */
         uint32_t *code = FindUnitQuick();
 
-        /* Unit exists ? */
-        if (likely(code != NULL))
+        /* Unit does not exist? It has to be verified or translated first */
+        if (unlikely(code == NULL))
         {
-            /* This is the case, load entry point into x12 */
-            ARMCode = (void (*)())code;
+            /* If we are that far there was no JIT unit found */
+            saveContext(ctx);
 
-            ARMCode();
+            uint32_t copyPC = getCTX()->PC;
 
-            /* Go back to beginning of the loop */
-            continue;
-        }
+            /* Perform search without testing Epoch */
+            PPCTranslationUnit *node = nullptr;
+            uint32_t hash = (copyPC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+            auto bucket = &ICache[hash];
 
-        /* If we are that far there was no JIT unit found */
-        saveContext(ctx);
-
-        uint32_t copyPC = getCTX()->PC;
-
-        /* Perform search without testing Epoch */
-        PPCTranslationUnit *node = nullptr;
-        uint32_t hash = (copyPC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
-        auto bucket = &ICache[hash];
-
-        /* Go through the list of translated units */
-        for(auto n: *bucket)
-        {
-            /* Check if unit is found */
-            if (n->ptu_PPCAddress == copyPC)
+            /* Go through the list of translated units */
+            for(auto n: *bucket)
             {
-                /* Node found, most likely Epoch broken */
-                node = ppcVerifyUnit(n);
-                break;
+                /* Check if unit is found */
+                if (n->ptu_PPCAddress == copyPC)
+                {
+                    /* Node found, most likely Epoch broken */
+                    node = ppcVerifyUnit(n);
+                    break;
+                }
             }
-        }
 
-        if (node == NULL) {
-            /* Get the code. This never fails */
-            node = PPC_GetTranslationUnit((uint32_t *)(uintptr_t)copyPC);
-        }
+            if (node == NULL) {
+                /* Get the code. This never fails */
+                node = PPC_GetTranslationUnit((uint32_t *)(uintptr_t)copyPC);
+            }
 
 #if EMU68_USE_LRU
-        cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_HostEntryPoint);
+            cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_HostEntryPoint);
 #endif
-        /* Load CPU context */
-        loadContext(GET_HOST_CTX());
-        /* Prepare ARM pointer in x12 and call it */
-        ARMCode = (void (*)())node->ptu_HostEntryPoint;
+            /* Load CPU context */
+            loadContext(GET_HOST_CTX());
+
+            code = (uint32_t *)node->ptu_HostEntryPoint;
+        }
+
+#if EMU68_PPC_CHAINING
+        /*
+            Previous unit was left through a chained exit. If the epoch has not changed since then
+            (the unit with the slot still exists) and the exit leads here, link it with this unit.
+        */
+        if (slot != nullptr && slot_epoch == ctx->JIT_EPOCH && slot->cs_PPCAddress == PC)
+        {
+            slot->cs_HostEntry = (uintptr_t)code;
+            slot->cs_Epoch = slot_epoch;
+        }
+#endif
+
+        /* Load entry point into x12 and call the code */
+        ARMCode = (void (*)())code;
         ARMCode();
+
+#if EMU68_PPC_CHAINING
+        /*
+            A chained exit which could not use its link has left the address of its slot in x12. The
+            code is executed from a read only mapping, clear the executable region bit.
+        */
+        slot = nullptr;
+        if ((uintptr_t)ARMCode != (uintptr_t)code)
+        {
+            slot = (ChainSlot *)((uintptr_t)ARMCode & ~0x0000001000000000ULL);
+            slot_epoch = GET_HOST_CTX()->JIT_EPOCH;
+        }
+#endif
     }
 }
 

@@ -62,4 +62,16 @@ struct ExitBlock : public Emu68::Node
     uint32_t *  eb_HostCode;
 };
 
+/*
+    Chain slot embedded in the generated code right after a chained unit exit. It links the exit
+    with the entry point of the translation unit for cs_PPCAddress. The link is valid as long as
+    cs_Epoch is equal to JIT_EPOCH.
+*/
+struct ChainSlot
+{
+    uint64_t    cs_HostEntry;
+    uint64_t    cs_Epoch;
+    uint32_t    cs_PPCAddress;
+} __attribute__((packed, aligned(4), may_alias));
+
 } // namespace Emu68::PPC

@@ -57,6 +57,13 @@ uint32_t * ppc_entry_point;
 uint32_t debug_range_min = 0x00000000;
 uint32_t debug_range_max = 0xffffffff;
 
+/*
+    Side exits are placed after the main path of the unit and may be reached with tbz/tbnz, which
+    has a range of +/- 8192 instructions only. Stop the translation early enough, the reserve covers
+    code of one more instruction, its exit and the end of the unit.
+*/
+constexpr ptrdiff_t PPC_MAX_UNIT_WORDS = 7000;
+
 namespace Emit {
 
 void setCRnLogic(PPCTranslatorContext *tc, uint8_t cr)
@@ -295,7 +302,7 @@ static __used__ int EMIT_bx(PPCTranslatorContext *tc, uint32_t opcode)
     /* If jump distance is larger than allowed, break translation */
     ptrdiff_t distance = 4 * (tc->getPC() - old_pc);
     if (distance > var_EMU68_BRANCH_INLINE_DISTANCE || distance < -var_EMU68_BRANCH_INLINE_DISTANCE) {
-        tc->emitStop();
+        tc->emitStopAtKnownPC();
     }
 
     /* If jump to itself, insert NOP */
@@ -498,7 +505,7 @@ static __used__ int EMIT_bcx(PPCTranslatorContext *tc, uint32_t opcode)
     /* If jump distance is larger than allowed, break translation */
     ptrdiff_t distance = 4 * (tc->getPC() - old_pc);
     if (distance > var_EMU68_BRANCH_INLINE_DISTANCE || distance < -var_EMU68_BRANCH_INLINE_DISTANCE) {
-        tc->emitStop();
+        tc->emitStopAtKnownPC();
     }
 
     return 1;
@@ -1555,6 +1562,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
     local_translator.setPC(PPCCodePtr);
     local_translator.setPCStart(PPCCodePtr);
     local_translator.tc_SupervisorChecked = false;
+    local_translator.resetTargetKnown();
     local_translator.tc_InsnCount = 0;
 
     uint32_t *last_rev_jump = (uint32_t *)0xffffffff;
@@ -1603,12 +1611,16 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
 
     int inner_loop_length = 0;
     int inner_loop_limit = 0;
+    ptrdiff_t exit_words = 0;
 
     while (break_loop == FALSE && soft_break == FALSE && local_translator.tc_InsnCount < var_EMU68_PPC_INSN_DEPTH)
     {
         uint16_t insn_consumed;
         uint32_t * const in_code = local_translator.getPC();
         uint32_t * const out_code = local_translator.tc_CodePtr;
+
+        if (out_code - local_translator.tc_CodeStart + exit_words > PPC_MAX_UNIT_WORDS)
+            break;
 
         if (local_translator.tc_InsnCount && ((uintptr_t)local_translator.getPC() < (uintptr_t)local_state[local_translator.tc_InsnCount-1].pls_PPCPtr))
         {
@@ -1690,6 +1702,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
                 }
 
                 exitList.addTail(eb);
+                exit_words += insn_count;
             }
             else if (local_translator.tc_CodePtr[-1] == INSN_TO_LE(0xfffffffe))
             {
@@ -1820,7 +1833,12 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
         uint32_t *tmpptr = local_translator.tc_CodePtr;
         local_translator.emit(cbz_64(tmp2, local_translator.tc_CodeStart - tmpptr));
     }
-    local_translator.emit(bx_lr());
+
+    /* If translation has not stopped at a jump to unknown location, the unit ends at known address */
+    if (inner_loop || (break_loop && !local_translator.isTargetKnown()))
+        local_translator.emit(bx_lr());
+    else
+        local_translator.emitChainJump(local_translator.getPC());
     
     uint32_t *main_block_end = local_translator.tc_CodePtr;
 

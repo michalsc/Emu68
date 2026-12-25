@@ -98,8 +98,6 @@ struct ChainSlot
     uint32_t    cs_M68kAddress;
 } __attribute__((packed, may_alias));
 
-#define CHAIN_EPOCH_NONE    0x8000000000000000ULL   /* never reached by JIT_EPOCH */
-
 void M68K_PushReturnAddress(uint16_t *ret_addr);
 uint16_t *M68K_PopReturnAddress(uint8_t *success);
 void M68K_ResetReturnStack();
