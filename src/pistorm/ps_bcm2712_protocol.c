@@ -1150,8 +1150,12 @@ static void bcm2712_mask_all_gic_spis(void) {
     dsb();
 }
 
+extern void PPC_PauseForReset(void);
+extern void PPC_ResumeAfterReset(void);
+
 void ps_pulse_reset(void) {
     g_ignore_kbreset = 1;
+    PPC_PauseForReset();
     if (g_posted_cmds > 0u) {
         (void)split_wait_bus_idle_rio();
     }
@@ -1201,6 +1205,7 @@ void ps_pulse_reset(void) {
     }
 
     g_ignore_kbreset = 0;
+    PPC_ResumeAfterReset();
     kprintf("[BCM2712] Amiga /RESET released (overlay=1, prefetch=1)\n");
 }
 
@@ -1210,6 +1215,7 @@ void ps_send_reset(void) {
 
 void bcm2712_handle_kbreset(struct M68KState *ctx) {
     g_ignore_kbreset = 1;
+    PPC_PauseForReset();
     if (g_posted_cmds > 0u) {
         (void)split_wait_bus_idle_rio();
     }
@@ -1291,6 +1297,7 @@ void bcm2712_handle_kbreset(struct M68KState *ctx) {
     ctx->INTF.IPL = rio_now & 7u;
 
     g_ignore_kbreset = 0;
+    PPC_ResumeAfterReset();
     kprintf("[BCM2712] Keyboard RESET complete -> ISP=0x%08x PC=0x%08x\n", ctx->ISP.u32, ctx->PC);
 }
 
