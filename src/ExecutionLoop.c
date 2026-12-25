@@ -431,6 +431,14 @@ void ProcessIRQ(struct M68KState *ctx)
     uint32_t vector;
     uint32_t vbr;
 
+#ifdef BCM2712
+    if (unlikely(ctx->INTF.RESET))
+    {
+        ARMCode = 0;
+        return;
+    }
+#endif
+
     /* Find out requested IPL level based on ARM state and real IPL line */
     if (ctx->INTF.ARM_err)
     {
@@ -842,6 +850,16 @@ void MainLoop()
     /* The JIT loop is running forever */
     while(1)
     {
+#if defined(BCM2712) && defined(PISTORM)
+        if (unlikely(ctx->INTF.RESET)) {
+            extern void bcm2712_handle_kbreset(struct M68KState *ctx);
+            M68K_SaveContext(ctx);
+            bcm2712_handle_kbreset(ctx);
+            LRU_InvalidateAll();
+            setLastPC(0xffffffff);
+            M68K_LoadContext(ctx);
+        }
+#endif
 #ifndef PISTORM_ANY_MODEL
         if (unlikely(PC == 0)) {
             M68K_SaveContext(ctx);

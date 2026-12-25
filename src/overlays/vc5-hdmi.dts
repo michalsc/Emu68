@@ -1,0 +1,27 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2712";
+
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            emu68 {
+                vc5_hdmi: vc5-hdmi {
+                    width = <0>;
+                    height = <0>;
+                    refresh = <60>;
+                    dvi = <0>;
+                };
+            };
+        };
+    };
+
+    __overrides__ {
+        width   = <&vc5_hdmi>,"width:0";
+        height  = <&vc5_hdmi>,"height:0";
+        refresh = <&vc5_hdmi>,"refresh:0";
+        dvi     = <&vc5_hdmi>,"dvi:0";
+    };
+};
