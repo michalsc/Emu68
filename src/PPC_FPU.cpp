@@ -357,6 +357,50 @@ int fsqrtsx(PPCTranslatorContext *tc, uint32_t opcode)
     });
 }
 
+/*
+    PowerPC 750 returns estimates of fres and frsqrte with 12-bit precision. Software written for it makes less
+    Newton-Raphson steps than the 8-bit estimates of AArch64 would need, therefore the results have to be at least
+    that good.
+*/
+
+/* frD = 1 / frB in single precision, calculated exactly since the refined estimate would not be much faster */
+int fresx(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    return unary(tc, opcode, 0x001f07c0, "fres", [](PPCTranslatorContext *tc, uint8_t reg_rd, uint8_t reg_rb) {
+        FPR one = FPR::allocate();
+
+        tc->emit({
+            fmov_f64(one, 0x70),                        // 1.0
+            fdivd(reg_rd, one, reg_rb),
+            fcvtsd(reg_rd, reg_rd),
+            fcvtds(reg_rd, reg_rd)
+        });
+    });
+}
+
+/* frD = 1 / sqrt(frB), estimate with one Newton-Raphson step, precision of about 15 bits */
+int frsqrtex(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    return unary(tc, opcode, 0x001f07c0, "frsqrte", [](PPCTranslatorContext *tc, uint8_t reg_rd, uint8_t reg_rb) {
+        FPR estimate = FPR::allocate();
+        FPR step = FPR::allocate();
+
+        tc->emit({
+            frsqrted(estimate, reg_rb),
+            fmuld(step, estimate, estimate),
+            frsqrtsd(step, reg_rb, step),
+            fmuld(reg_rd, estimate, step),
+
+            /*
+                Square of the estimate overflows for the smallest denormals and the step gives -inf. Use the
+                estimate itself then. It is also right in the other cases found here, -0 (-inf) and NaN.
+            */
+            fcmpzd(reg_rd),
+            fcseld(reg_rd, estimate, reg_rd, A64_CC_LT)
+        });
+    });
+}
+
 int fctiwx(PPCTranslatorContext *tc, uint32_t opcode)
 {
     return unary(tc, opcode, 0x001f0000, "fctiw", [](PPCTranslatorContext *tc, uint8_t reg_rd, uint8_t reg_rb) {

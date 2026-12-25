@@ -614,6 +614,8 @@ __constexpr uint32_t fmov_to_reg(uint8_t dst, uint8_t v_src) { return I32(0x9e66
 
 __constexpr uint32_t fmuld(uint8_t v_dst, uint8_t v_first, uint8_t v_second) { return I32(0x1e600800 | (v_dst & 31) | ((v_first & 31) << 5) | ((v_second & 31) << 16)); }
 __constexpr uint32_t fnegd(uint8_t v_dst, uint8_t v_src) { return I32(0x1e614000 | (v_dst & 31) | ((v_src & 31) << 5)); }
+__constexpr uint32_t frsqrted(uint8_t v_dst, uint8_t v_src) { return I32(0x7ee1d800 | (v_dst & 31) | ((v_src & 31) << 5)); }
+__constexpr uint32_t frsqrtsd(uint8_t v_dst, uint8_t v_first, uint8_t v_second) { return I32(0x5ee0fc00 | (v_dst & 31) | ((v_first & 31) << 5) | ((v_second & 31) << 16)); }
 __constexpr uint32_t fsqrtd(uint8_t v_dst, uint8_t v_src) { return I32(0x1e61c000 | (v_dst & 31) | ((v_src & 31) << 5)); }
 __constexpr uint32_t fsubd(uint8_t v_dst, uint8_t v_first, uint8_t v_second) { return I32(0x1e603800 | (v_dst & 31) | ((v_first & 31) << 5) | ((v_second & 31) << 16)); }
 
