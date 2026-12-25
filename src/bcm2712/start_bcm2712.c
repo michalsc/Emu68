@@ -426,8 +426,6 @@ void bcm2712_start_secondary_cores(volatile uint8_t *boot_lock_ptr,
                                    volatile uint64_t *temp_stack_ptr,
                                    void (*secondary_start)(void))
 {
-    extern void mmu_unmap(uintptr_t virt, uintptr_t length);
-
     /* Dedicated 4 KiB uncached page for BCM2712 thermal fan controller (PA 0x3D0C0000 -> M68k 0xF22C0000) */
     addressSpaceAllocFixed(0xf22c0000u, 0x00001000u, "BCM2712 Fan Ctrl");
     mmu_map(0x3d0c0000ULL, 0xf22c0000ULL, 0x1000ULL,
@@ -477,11 +475,7 @@ void bcm2712_start_secondary_cores(volatile uint8_t *boot_lock_ptr,
     }
 #endif
 
-    uintptr_t sec_pa   = mmu_virt2phys((intptr_t)secondary_start);
-    uintptr_t tramp_pa = sec_pa & ~0x1fffffULL;
-
-    /* Temporary 1:1 TTBR0 trampoline so secondary cores fetch `br x30` cleanly right after `SCTLR_EL1.M=1` */
-    mmu_map(tramp_pa, tramp_pa, 0x200000ULL, MMU_ACCESS | MMU_ISHARE | MMU_ATTR_CACHED, 0);
+    uintptr_t sec_pa = mmu_virt2phys((intptr_t)secondary_start);
 
     /* Wake CPU 2 (PiStorm bus/interrupt core) and optionally CPU 3 (PowerPC JIT core) */
     uint32_t target_cores[2] = { 2u, 3u };
@@ -518,7 +512,4 @@ void bcm2712_start_secondary_cores(volatile uint8_t *boot_lock_ptr,
         }
         __atomic_clear(boot_lock_ptr, __ATOMIC_RELEASE);
     }
-
-    /* Remove temporary 1:1 trampoline now that secondary cores are running in high kernel VA */
-    mmu_unmap(tramp_pa, 0x200000ULL);
 }
