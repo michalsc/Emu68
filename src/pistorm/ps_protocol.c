@@ -2397,7 +2397,8 @@ void ps_memtest(unsigned int test_size)
 
     asm volatile("mrs %0, CNTFRQ_EL0":"=r"(clkspeed));
 
-    kprintf_pc(__putc, NULL, "MemBench with size %dK requested through commandline\n", test_size / 1024);
+    kprintf_pc(__putc, NULL, "MemBench with size %dK requested through commandline\n", test_size);
+    test_size <<= 10;
 
     num_iter = 1;
 

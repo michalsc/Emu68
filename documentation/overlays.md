@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Starting with Emu68 1.1 the use of cmdline.txt for adjusting Emu68 parameters
+Starting with Emu68 26.0 the use of cmdline.txt for adjusting Emu68 parameters
 is obsolete. Instead, device tree overlays can be injected through config.txt into
 the device tree visible and maintained by Emu68.
 
@@ -105,8 +105,8 @@ This overlay controls several diagnostic features of Emu68 with following parame
 | ``buptest``               | Enables simplistic bus test of the pistorm. Overwrites the tested CHIP memory                  |
 | ``bupiter=num``           | The integer ``num`` determines number of bus test loops to run, default is 5                   |
 | ``bupsize=num``           | Number of kilobytes to test, starting from address 0, default is 256                           |
-| ``membench``              | Enables small memory benchmark of the pistorm                                                  |
-| ``membase=num``           | Reserved, has no effect yet. The benchmark always starts at address ``0x1000``                 |
+| ``membench``              | Enables small memory benchmark of the pistorm. Overwrites the tested CHIP memory               |
+| ``membase=num``           | Reserved, has no effect yet. Reads start at address ``0x1000``, writes at address 0            |
 | ``memsize=num``           | Block size in kilobytes where benchmarks shall run, default is 256                             |
 | ``debug_not_implemented`` | When enabled, unimplemented instructions will be also reported over the debug interface        |
 | ``debug``                 | Enables debug output of JIT translator. Use with care as it will generate really a lot of data |
