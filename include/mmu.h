@@ -30,6 +30,7 @@ extern "C" {
 #define MMU_ATTR_DEVICE         MMU_ATTR(0)
 #define MMU_ATTR_UNCACHED       MMU_ATTR(2)
 #define MMU_ATTR_WRITETHROUGH   MMU_ATTR(3)
+#define MMU_ATTR_DEVICE_GRE     MMU_ATTR(4)
 
 void mmu_init();
 uintptr_t mmu_virt2phys(uintptr_t addr);
