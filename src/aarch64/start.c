@@ -423,10 +423,31 @@ __asm__(
 "       msr     CNTHCTL_EL2, x10    \n"
 "       mov     x10, #0x80000000    \n" /* EL1 is AArch64 */
 "       msr     HCR_EL2, x10        \n"
-"       adr     x10, _sec_el1_entry \n" /* Fallback to _sec_el1_entry in EL1 */
+"       ldr     x10, =_sec_continue_boot \n" /* Continue in EL1 at the virtual address, no 1:1 map needed */
 "       msr     ELR_EL2, x10        \n"
 "       ldr     w10, =0x000003c5    \n"
 "       msr     SPSR_EL2, x10       \n"
+
+/* Prepare EL1 completely while still in EL2, so that eret enters EL1 with the MMU already on */
+
+"       mov     x10, #0x00300000    \n" /* Enable single and double VFP coprocessors in EL1 and EL0 */
+"       msr     CPACR_EL1, x10      \n"
+"       ldr     x10, =" xstr(A64_MMU_MAIR_EL1) "\n"
+"       msr     MAIR_EL1, x10       \n" /* Set memory attributes */
+"       ldr     x10, =0x2b5193519   \n" /* Upper and lower enabled, both 39bit in size, 40bit IPS (1TB PA) */
+"       msr     TCR_EL1, x10        \n"
+"       adrp    x10, mmu_user_L1    \n" /* Load table pointers for low and high memory regions */
+"       msr     TTBR0_EL1, x10      \n"
+"       adrp    x10, mmu_kernel_L1  \n"
+"       msr     TTBR1_EL1, x10      \n"
+"       isb     sy                  \n"
+"       ic      IALLU               \n"
+"       tlbi    VMALLE1             \n"
+"       dsb     sy                  \n"
+"       isb     sy                  \n"
+"       mrs     x10, SCTLR_EL1      \n"
+"       orr     x10, x10, #1        \n"
+"       msr     SCTLR_EL1, x10      \n"
 "       eret                        \n"
 "       .ltorg                      \n"
 );
