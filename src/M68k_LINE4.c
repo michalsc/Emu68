@@ -1633,7 +1633,8 @@ static uint32_t EMIT_RESET(struct TranslatorContext *ctx, uint16_t opcode)
         EMIT(ctx, ldp64(31, i, i+1, i*8));
     EMIT(ctx, 
         ldr64_offset(31, 30, 240),
-        ldp64_postindex(31, 0, 1, 256)
+        ldp64_postindex(31, 0, 1, 256),
+        mov_immed_u16(12, 0, 0)
     );
 
 #endif
@@ -3444,8 +3445,10 @@ void do_reset()
 {
     void ps_send_reset();
 
+#ifndef BCM2712
     struct Size sz = get_display_size();
     init_display(sz, NULL, NULL);
+#endif
 
     ps_send_reset();
 }
