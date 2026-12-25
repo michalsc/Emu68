@@ -21,14 +21,14 @@
 namespace Emu68::PPC::Emit {
 
 /* OE forms: OV from the A64 V flag, SO is sticky */
-static void setOV(PPCTranslatorContext* tc, uint8_t reg_xer)
+static void setOV(PPCTranslatorContext* tc, uint8_t reg_xer, uint8_t cond = A64_CC_VS)
 {
     GPR tmp = GPR::allocate();
 
     tc->emit({
         bic_immed(reg_xer, reg_xer, 1, 2),          // OV = 0
         orr_immed(tmp, reg_xer, 2, 2),              // OV and SO
-        csel(reg_xer, tmp, reg_xer, A64_CC_VS)
+        csel(reg_xer, tmp, reg_xer, cond)
     });
 }
 
@@ -1303,15 +1303,11 @@ int divwux(PPCTranslatorContext* tc, uint32_t opcode)
     GPR reg_rd = tc->mapGPRForWrite(rd);
 
     if (oe) {
-        GPR tmp = GPR::allocate();
         GPR reg_xer = tc->mapGPRForReadAndWrite(XERn);
 
-        tc->emit({
-            cmp_immed(reg_rb, 0),
-            orr_immed(reg_xer, reg_xer, 2, 2),
-            bic_immed(tmp, reg_xer, 1, 2),
-            csel(reg_xer, reg_xer, tmp, A64_CC_EQ)
-        });
+        /* Overflow on division by zero */
+        tc->emit(cmp_immed(reg_rb, 0));
+        setOV(tc, reg_xer, A64_CC_EQ);
     }
 
     tc->emit(udiv(reg_rd, reg_ra, reg_rb));
@@ -1340,17 +1336,15 @@ int divwx(PPCTranslatorContext* tc, uint32_t opcode)
     GPR reg_rd = tc->mapGPRForWrite(rd);
 
     if (oe) {
-        GPR tmp = GPR::allocate();
         GPR reg_xer = tc->mapGPRForReadAndWrite(XERn);
 
-        // TODO: set XER OV if 0x80000000 / -1 is attempted
-
+        /* Overflow on division by zero and 0x80000000 / -1 */
         tc->emit({
-            cmp_immed(reg_rb, 0),
-            orr_immed(reg_xer, reg_xer, 2, 2),
-            bic_immed(tmp, reg_xer, 1, 2),
-            csel(reg_xer, reg_xer, tmp, A64_CC_EQ)
+            cmn_immed(reg_rb, 1),
+            ccmp_immed(reg_ra, 1, 0, A64_CC_EQ),        // V set only if rA - 1 overflows, i.e. rA = 0x80000000
+            ccmp_immed(reg_rb, 0, 4, A64_CC_VC)         // Z set if V was set above, or rB = 0
         });
+        setOV(tc, reg_xer, A64_CC_EQ);
     }
 
     tc->emit(sdiv(reg_rd, reg_ra, reg_rb));
@@ -1384,13 +1378,12 @@ int mullwx(PPCTranslatorContext* tc, uint32_t opcode)
         GPR tmp = GPR::allocate();
         GPR reg_xer = tc->mapGPRForReadAndWrite(XERn);
 
+        /* Overflow if the 64-bit product is not a sign extended 32-bit number */
         tc->emit({
             sxtw64(tmp, reg_rd),
-            cmp_reg(tmp, reg_rd, LSL, 0),
-            orr_immed(reg_xer, reg_xer, 2, 2),
-            bic_immed(tmp, reg_xer, 1, 2),
-            csel(reg_xer, reg_xer, tmp, A64_CC_NE)
+            cmp64_reg(tmp, reg_rd, LSL, 0)
         });
+        setOV(tc, reg_xer, A64_CC_NE);
     }
 
     if (rc) {

@@ -169,6 +169,45 @@ int emitIllegalInstruction(PPCTranslatorContext *tc)
     return 1;
 }
 
+/*
+    eciwx and ecowx. There is no external device and EAR[E] is always 0, therefore both raise
+    DSI exception, as PowerPC does in that case.
+*/
+int externalControl(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    /* Sanity check */
+    if (opcode & 1) return -1;
+
+    uint8_t ra = (opcode >> 16) & 31;
+    uint8_t rb = (opcode >> 11) & 31;
+    bool store = ((opcode >> 1) & 0x3ff) == 438;
+
+    {
+        GPR reg_rb = tc->mapGPRForRead(rb);
+        GPR ctx = tc->getCTX();
+        GPR tmp = GPR::allocate();
+
+        if (ra == 0) {
+            tc->emit(mov_reg(tmp, reg_rb));
+        } else {
+            tc->emit(add_reg(tmp, tc->mapGPRForRead(ra), reg_rb, LSL, 0));
+        }
+
+        tc->emit({
+            str_offset(ctx, tmp, __builtin_offsetof(PPCState, DAR)),
+            /* Bit 11: EAR[E] was 0, bit 6: store */
+            mov_immed_u16(tmp, store ? 0x0210 : 0x0010, 1),
+            str_offset(ctx, tmp, __builtin_offsetof(PPCState, DSISR))
+        });
+    }
+
+    tc->flushPC();
+    tc->emitException(0x300);
+    tc->emitStop();
+
+    return 1;
+}
+
 int mftb(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */

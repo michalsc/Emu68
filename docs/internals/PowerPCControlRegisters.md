@@ -34,7 +34,7 @@ Accessing an unknown register raises a program exception in both user and superv
 Two groups of registers do not raise an exception in supervisor mode:
 
 * Privileged read only registers ``916`` to ``919`` and ``PVR``: ``mtspr`` is ignored.
-* Registers which exist in PowerPC 750, but are not implemented by Emu68: ``mfspr`` returns ``0`` and ``mtspr`` is ignored. These are ``SDR1``, ``EAR``, ``IBAT0`` to ``IBAT3``, ``DBAT0`` to ``DBAT3``, ``HID0``, ``HID1``, ``IABR``, ``DABR``, ``L2CR``, ``ICTC``, ``THRM1`` to ``THRM3``, and the performance monitor (``952`` to ``959``). Its user level copies ``936`` to ``943`` return ``0`` in user mode, too, but cannot be written. Writes to the time base registers ``284`` and ``285`` are ignored.
+* Registers which exist in PowerPC 750, but are not implemented by Emu68: ``mfspr`` returns ``0`` and ``mtspr`` is ignored. These are ``SDR1``, ``EAR``, ``IBAT0`` to ``IBAT3``, ``DBAT0`` to ``DBAT3``, ``HID0``, ``HID1``, ``IABR``, ``DABR``, ``L2CR``, ``ICTC``, ``THRM1`` to ``THRM3``, and the performance monitor (``952`` to ``959``). Its user level copies ``936`` to ``943`` return ``0`` in user mode, too, but cannot be written. Writes to the time base registers ``284`` and ``285`` are ignored. Since ``EAR`` always reads as ``0``, external control is disabled and the ``eciwx`` and ``ecowx`` instructions raise a DSI exception (vector ``0x300``).
 
 When the Amiga is reset, the PowerPC starts again from its reset vector. ``JITCTRL`` and ``JITCTRL2`` return to their defaults, ``BASE``, ``INSNCNT``, ``IDLE`` and ``JITCMISS`` are cleared. ``ARMCNT`` keeps counting.
 

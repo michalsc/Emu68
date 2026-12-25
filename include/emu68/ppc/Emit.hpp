@@ -165,12 +165,14 @@ int fnegx(PPCTranslatorContext *tc, uint32_t opcode);
 int fabsx(PPCTranslatorContext *tc, uint32_t opcode);
 int fnabsx(PPCTranslatorContext *tc, uint32_t opcode);
 int mffsx(PPCTranslatorContext *tc, uint32_t opcode);
+int mcrfs(PPCTranslatorContext *tc, uint32_t opcode);
 int mtfsfx(PPCTranslatorContext *tc, uint32_t opcode);
 int mtfsfix(PPCTranslatorContext *tc, uint32_t opcode);
 int mtfsb0x(PPCTranslatorContext *tc, uint32_t opcode);
 int mtfsb1x(PPCTranslatorContext *tc, uint32_t opcode);
 
 int emitIllegalInstruction(PPCTranslatorContext *tc);
+int externalControl(PPCTranslatorContext *tc, uint32_t opcode);
 int mftb(PPCTranslatorContext *tc, uint32_t opcode);
 int mtspr(PPCTranslatorContext *tc, uint32_t opcode);
 int mfspr(PPCTranslatorContext *tc, uint32_t opcode);

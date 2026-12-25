@@ -1292,6 +1292,7 @@ static inline int EMIT_Group_63(PPCTranslatorContext *tc, uint32_t opcode)
         case 0b0000100000: return Emit::fcmpu(tc, opcode);     // fcmpo, same without FPSCR exceptions
         case 0b0000100110: return Emit::mtfsb1x(tc, opcode);
         case 0b0000101000: return Emit::fnegx(tc, opcode);
+        case 0b0001000000: return Emit::mcrfs(tc, opcode);
         case 0b0001000110: return Emit::mtfsb0x(tc, opcode);
         case 0b0001001000: return Emit::fmrx(tc, opcode);
         case 0b0010000110: return Emit::mtfsfix(tc, opcode);
@@ -1391,7 +1392,7 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
         case 0b0100010111: return Emit::lhzx(tc, opcode);
         case 0b0100011100: return Emit::eqvx(tc, opcode);
         //case 0b0100110010: return EMIT_tlbie(tc, opcode);     // OEA, supervisor, optional
-        //case 0b0100110110: return EMIT_eciwx(tc, opcode);     // optional
+        case 0b0100110110: return Emit::externalControl(tc, opcode);   // eciwx, optional
         case 0b0100110111: return Emit::lhzux(tc, opcode);
         case 0b0100111100: return Emit::xorx(tc, opcode);
         case 0b0101010011: return Emit::mfspr(tc, opcode);
@@ -1401,7 +1402,7 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
         case 0b0101110111: return Emit::lhaux(tc, opcode);
         case 0b0110010111: return Emit::sthx(tc, opcode);
         case 0b0110011100: return Emit::orcx(tc, opcode);
-        //case 0b0110110110: return EMIT_ecowx(tc, opcode);     // optional
+        case 0b0110110110: return Emit::externalControl(tc, opcode);   // ecowx, optional
         case 0b0110110111: return Emit::sthux(tc, opcode);
         case 0b0110111100: return Emit::orx(tc, opcode);
         case 0b0111001011: return Emit::divwux(tc, opcode);
@@ -1443,7 +1444,10 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
         case 0b1011001010: return Emit::addzex(tc, opcode);
         case 0b1011101000: return Emit::subfmex(tc, opcode);
         case 0b1011101010: return Emit::addmex(tc, opcode);
+        case 0b1011101011: return Emit::mullwx(tc, opcode);
         case 0b1100001010: return Emit::addx(tc, opcode);
+        case 0b1111001011: return Emit::divwux(tc, opcode);
+        case 0b1111101011: return Emit::divwx(tc, opcode);
 
         /* FPU part */
         case 0b1000010111: return Emit::lfsx(tc, opcode);      // FPU
