@@ -594,6 +594,11 @@ __constexpr uint32_t fnmsubd(uint8_t v_dst, uint8_t v_n, uint8_t v_m, uint8_t v_
 
 __constexpr uint32_t fldd_pcrel(uint8_t v_dst, int32_t imm19) { return I32(0x5c000000 | (v_dst & 31) | ((imm19 & 0x7ffff) << 5)); }
 __constexpr uint32_t flds_pcrel(uint8_t v_dst, int32_t imm19) { return I32(0x1c000000 | (v_dst & 31) | ((imm19 & 0x7ffff) << 5)); }
+/* Load/store of four 32-bit elements, one register or four consecutive registers */
+__constexpr uint32_t ld1_4s(uint8_t v_dst, uint8_t base) { return I32(0x4c407800 | ((base & 31) << 5) | (v_dst & 31)); }
+__constexpr uint32_t ld1_4s_x4_postindex(uint8_t v_dst, uint8_t base) { return I32(0x4cdf2800 | ((base & 31) << 5) | (v_dst & 31)); }
+__constexpr uint32_t st1_4s(uint8_t v_src, uint8_t base) { return I32(0x4c007800 | ((base & 31) << 5) | (v_src & 31)); }
+__constexpr uint32_t st1_4s_x4_postindex(uint8_t v_src, uint8_t base) { return I32(0x4c9f2800 | ((base & 31) << 5) | (v_src & 31)); }
 __constexpr uint32_t fldq_pcrel(uint8_t v_dst, int32_t imm19) { return I32(0x9c000000 | (v_dst & 31) | ((imm19 & 0x7ffff) << 5)); }
 
 enum TS { TS_B = 1, TS_H = 2, TS_S = 4, TS_D = 8 };
