@@ -440,6 +440,15 @@ extern "C" void PPC_PauseForReset(void)
 
 extern "C" void PPC_ResumeAfterReset(void)
 {
+    /*
+        Drop a PPC request still pending from before the reset. Only the interrupt server of
+        powerpc.library clears it, and that one does not exist yet in the rebooting system.
+        There is no M68k state yet when the Amiga is reset during early boot.
+    */
+    if (__m68k_state) {
+        __m68k_state->INTF.PPC = 0;
+    }
+
     if (!__atomic_load_n(&g_ppc_paused, __ATOMIC_ACQUIRE)) {
         return;
     }
