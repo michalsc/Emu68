@@ -2156,8 +2156,8 @@ void CheckStats()
         int m68k = busy_permille(m68k_idle1 - m68k_idle0, t1 - t0);
         int ppc = busy_permille(ppc_idle1 - ppc_idle0, t1 - t0);
 
-        kprintf("[HKEEP] M68k busy: %03d.%d, PPC busy: %03d.%d\n",
-                m68k / 10, m68k % 10, ppc / 10, ppc % 10);
+        kprintf("[HKEEP] M68k busy: %3d.%d, PPC busy: %3d.%d\n",
+            m68k / 10, m68k % 10, ppc / 10, ppc % 10);
     }
 
     ppc_idle0 = ppc_idle1;
