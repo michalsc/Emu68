@@ -389,7 +389,8 @@ extern "C" void InitPPC()
 
     kprintf("[PPC] Setting up ICache\n");
 
-    Emu68::PPC::local_translator.tc_CodeStart = (uint32_t *)Emu68::PPC::jit_ppc.malloc_aligned((JCCB_INSN_DEPTH_MASK + 1) * 16 * 64, 64);
+    /* Not from jit_ppc: the buffer has to survive jit_ppc.reset() */
+    Emu68::PPC::local_translator.tc_CodeStart = (uint32_t *)tlsf_malloc_aligned(tlsf, (JCCB_INSN_DEPTH_MASK + 1) * 16 * 64, 64);
     kprintf("[PPC] Temporary code at %p\n", Emu68::PPC::local_translator.tc_CodeStart);
     Emu68::PPC::local_state = (struct Emu68::PPC::PPCLocalState *)tlsf_malloc(tlsf, sizeof(Emu68::PPC::PPCLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
     kprintf("[PPC] ICache array at %p\n", Emu68::PPC::ICache);
@@ -534,6 +535,12 @@ extern "C" void StartupPPC()
         /* Mask ARM IRQs while parked for Amiga warm reset */
         __asm__ volatile("msr daifset, #7");
         next_epoch = ppc.JIT_EPOCH + 1ULL;
+
+        Emu68::PPC::jit_ppc.reset();
+        Emu68::PPC::LRU.clear();
+        for(auto &b: Emu68::PPC::ICache) {
+            b.clear();
+        }
 
         __atomic_store_n(&g_ppc_paused, 1u, __ATOMIC_RELEASE);
         __asm__ volatile("dsb sy; sev" ::: "memory");
