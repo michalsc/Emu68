@@ -351,39 +351,11 @@ __asm__(
 "       .balign  32                 \n"
 "       .globl  _secondary_start    \n"
 "_secondary_start:                  \n"
-"       mrs     x9, CurrentEL       \n" /* Handle EL3, EL2, or direct EL1 entry (PSCI_CPU_ON from EL1) */
+"       mrs     x9, CurrentEL       \n" /* Since we do not use EL2 mode yet, we fall back to EL1 immediately */
 "       and     x9, x9, #0xc        \n"
 "       cmp     x9, #8              \n"
-"       b.eq    _sec_leave_EL2      \n"
+"       b.eq    _sec_leave_EL2      \n" /* In case of EL2 or EL3 switch back to EL1 */
 "       b.gt    _sec_leave_EL3      \n"
-"_sec_el1_entry:                    \n"
-#if EMU68_HOST_BIG_ENDIAN
-"       mrs     x10, SCTLR_EL1      \n"
-"       orr     x10, x10, #(1 << 25) | (1 << 24)\n"
-"       msr     SCTLR_EL1, x10      \n"
-"       isb     sy                  \n"
-#endif
-"       mov     x10, #0x00300000    \n"
-"       msr     CPACR_EL1, x10      \n"
-"       ic      IALLU               \n"
-"       tlbi    VMALLE1             \n"
-"       dsb     sy                  \n"
-"       isb     sy                  \n"
-"       ldr     x10, =" xstr(A64_MMU_MAIR_EL1) "\n"
-"       msr     MAIR_EL1, x10       \n"
-"       ldr     x10, =0x2b5193519   \n" /* 40-bit IPS (1TB PA) */
-"       msr     TCR_EL1, x10        \n"
-"       adrp    x10, mmu_user_L1    \n"
-"       msr     TTBR0_EL1, x10      \n"
-"       adrp    x10, mmu_kernel_L1  \n"
-"       msr     TTBR1_EL1, x10      \n"
-"       isb     sy                  \n"
-"       mrs     x10, SCTLR_EL1      \n"
-"       orr     x10, x10, #1        \n"
-"       msr     SCTLR_EL1, x10      \n"
-"       isb     sy                  \n"
-"       ldr     x30, =_sec_continue_boot \n"
-"       br      x30                 \n"
 "_sec_continue_boot:                \n"
 "       ldr     x9, =temp_stack     \n" /* Set up stack */
 "       ldr     x9, [x9]            \n"
