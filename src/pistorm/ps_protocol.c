@@ -2080,9 +2080,14 @@ static void ps32_load_stealth_firmware()
     kprintf("[PS] Stealth firmware loaded\n");
 }
 
+extern void PPC_PauseForReset(void);
+extern void PPC_ResumeAfterReset(void);
+
 void ps_pulse_reset()
 {
     ignore_reset = 1;
+
+    PPC_PauseForReset();
 
     if (pistorm_model == PISTORM_MODEL_16) {
         kprintf("[PS] Set DTACK delay\n");
@@ -2206,6 +2211,8 @@ void ps_pulse_reset()
     overlay = 1;
     board = &__boards_start;
     board_idx = 0;
+
+    PPC_ResumeAfterReset();
 
     ignore_reset = 0;
 }
@@ -2334,6 +2341,8 @@ void ps_housekeeper()
 /* Send reset from Emu68 to the mainbard. Set a flag to let housekeeper ignore it */
 void ps_send_reset()
 {
+    PPC_PauseForReset();
+
     if(gic_available())
         gic_local_disable();
 
@@ -2353,6 +2362,8 @@ void ps_send_reset()
     board_idx = 0;
 
     usleep(10000);
+
+    PPC_ResumeAfterReset();
 
     ignore_reset = 0;
 }
