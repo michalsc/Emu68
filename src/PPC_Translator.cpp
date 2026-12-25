@@ -1413,11 +1413,12 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
         case 0b1000011000: return Emit::srwx(tc, opcode);
         //case 0b1000110110: return EMIT_tlbsync(tc, opcode);   // OEA, supervisor, optional
         //case 0b1001010011: return EMIT_mfsr(tc, opcode);      // OEA, supervisor
-        //case 0b1001010101: return EMIT_lswi(tc, opcode);
+        case 0b1001010101: return Emit::lswi(tc, opcode);
         case 0b1001010110: return Emit::sync(tc, opcode);
         //case 0b1010010011: return EMIT_mfsrin(tc, opcode);    // OEA
         //case 0b1010010101: return EMIT_stswx(tc, opcode);
         case 0b1010010110: return Emit::stwbrx(tc, opcode);
+        case 0b1011010101: return Emit::stswi(tc, opcode);
         case 0b1011110110: return Emit::dcba(tc, opcode);      // VEA, optional
         case 0b1100010110: return Emit::lhbrx(tc, opcode);
         case 0b1100011000: return Emit::srawx(tc, opcode);
@@ -1451,7 +1452,6 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
         case 0b1011110111: return Emit::stfdux(tc, opcode);    // FPU
         case 0b1010010111: return Emit::stfsx(tc, opcode);     // FPU
         case 0b1010110111: return Emit::stfsux(tc, opcode);    // FPU
-        //case 0b1011010101: return EMIT_stswi(tc, opcode);     // FPU
         case 0b1011010111: return Emit::stfdx(tc, opcode);     // FPU
         
         default: return -1;

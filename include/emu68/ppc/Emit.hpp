@@ -106,6 +106,8 @@ int sthbrx(PPCTranslatorContext *tc, uint32_t opcode);
 int stw(PPCTranslatorContext *tc, uint32_t opcode);
 int lmw(PPCTranslatorContext *tc, uint32_t opcode);
 int stmw(PPCTranslatorContext *tc, uint32_t opcode);
+int lswi(PPCTranslatorContext *tc, uint32_t opcode);
+int stswi(PPCTranslatorContext *tc, uint32_t opcode);
 int stwx(PPCTranslatorContext *tc, uint32_t opcode);
 int stwu(PPCTranslatorContext *tc, uint32_t opcode);
 int stwux(PPCTranslatorContext *tc, uint32_t opcode);
