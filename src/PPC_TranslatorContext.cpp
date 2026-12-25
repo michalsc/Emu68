@@ -44,8 +44,12 @@ void PPCTranslatorContext::emitException(uint16_t type)
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, SRR1)),
         str_offset(ctx, REG_PC, __builtin_offsetof(PPCState, SRR0)),
         
-        /* Set supervisor mode in MSR */
-        bic_immed(tmp, tmp, 1, 18),
+        /*
+            Set supervisor mode and clear EE, as every PowerPC exception does. With EE
+            left on, an external or decrementer interrupt could be taken inside the
+            handler before it has saved SRR0/SRR1, and overwrite them.
+        */
+        bic_immed(tmp, tmp, 2, 18),
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR)),
 
         /* Load new program counter */
