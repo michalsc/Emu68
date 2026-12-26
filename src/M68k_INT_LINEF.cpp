@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <arm_neon.h>
 #include <array>
+#include <bit>
 #include <limits>
 
 #include <emu68/m68k/interpreter>
@@ -91,6 +92,30 @@ namespace Emu68::M68k::Interpreter::LineF {
     FPSR = fpsr;
 }
 
+/*
+    Set flags as for dst - src. The subtraction itself must not be used here, it gives NaN for two
+    infinities of the same sign.
+*/
+[[gnu::noinline]] void updateFlagsFPUCompare(double dst, double src)
+{
+    uint32_t fpsr = FPSR;
+    uint64_t tmp;
+    asm volatile(
+        "fcmp   %d2, %d3            \n\t"
+        "bic    %w0, %w0, 0x0f000000  \n\t"
+        "mrs    %1, NZCV            \n\t"
+        "bic    %w1, %w1, 0x20000000  \n\t"
+        "orr    %w0, %w0, %w1, LSR #4  \n\t"
+        :"=&r"(fpsr),"=&r"(tmp):"w"(dst),"w"(src),"0"(fpsr):"cc");
+    FPSR = fpsr;
+}
+
+/* Quotient byte of FPSR: sign in bit 7 and seven least significant bits of the magnitude */
+[[gnu::always_inline]] inline void setQuotient(bool negative, uint32_t quotient)
+{
+    FPSR = (FPSR & 0xff00ffff) | (negative ? 0x00800000 : 0) | ((quotient & 0x7f) << 16);
+}
+
 [[gnu::always_inline]] inline double roundToInt(double value)
 {
     double result;
@@ -111,6 +136,19 @@ namespace Emu68::M68k::Interpreter::LineF {
     asm volatile("fcvt %s0, %d1" : "=w"(f) : "w"(value));
     double result;
     asm volatile("fcvt %d0, %s1" : "=w"(result) : "w"(f));
+    return result;
+}
+
+/* Convert to integer using rounding mode from FPCR. Values which do not fit in the destination are saturated */
+template<class Type>
+[[gnu::always_inline]] inline Type convertToInt(double value)
+{
+    int32_t result;
+    asm volatile("fcvtzs %w0, %d1":"=r"(result):"w"(roundToInt(value)));
+
+    if (result < std::numeric_limits<Type>::min()) { return std::numeric_limits<Type>::min(); }
+    if (result > std::numeric_limits<Type>::max()) { return std::numeric_limits<Type>::max(); }
+
     return result;
 }
 
@@ -332,6 +370,18 @@ bool DYADIC(uint32_t opcode, uint32_t opcode2, Fn&& modify)
     return true;
 }
 
+/* Fetch source operand of instructions which do not fit into MONADIC and DYADIC */
+template<bool RegToReg>
+bool loadSource(uint32_t opcode, uint32_t opcode2, double& value)
+{
+    if constexpr (RegToReg) {
+        value = getFP<double>((opcode2 >> 10) & 7);
+        return true;
+    } else {
+        return loadFromEA((opcode >> 3) & 7, opcode & 7, (opcode2 >> 10) & 7, value);
+    }
+}
+
 /* Dyadic operations */
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA, bool SingleRounding = false>
@@ -344,10 +394,16 @@ bool FADD(uint32_t opcode, uint32_t opcode2)
     });
 }
 
-template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+template<bool RegToReg>
 bool FCMP(uint32_t opcode, uint32_t opcode2)
 {
-    return DYADIC<RegToReg, DstReg, SrcReg, false>(opcode, opcode2, [](double op1, double op2) -> double { return op2 - op1; });
+    double value;
+
+    if (!loadSource<RegToReg>(opcode, opcode2, value)) { return false; }
+
+    updateFlagsFPUCompare(getFP<double>((opcode2 >> 7) & 7), value);
+
+    return true;
 }
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA, bool SingleRounding = false>
@@ -369,7 +425,36 @@ bool FSGLDIV(uint32_t opcode, uint32_t opcode2)
     });
 }
 
-// FMOD
+/*
+    Remainder of dst / src with the quotient rounded to the nearest integer (FREM) or towards zero
+    (FMOD). Updates quotient byte of FPSR.
+*/
+template<bool RoundToZero>
+double computeRemainder(double src, double dst)
+{
+    const struct rq result = remquo(dst, src);
+    const bool negative = __builtin_signbit(dst) != __builtin_signbit(src);
+    uint32_t quotient = __builtin_abs((int32_t)result.quo);
+    double rem = result.rem;
+
+    /* If the quotient was rounded up, the remainder has different sign than dst. Step one back then */
+    if constexpr (RoundToZero) {
+        if ((rem < 0.0 && dst > 0.0) || (rem > 0.0 && dst < 0.0)) {
+            rem += __builtin_copysign(src, dst);
+            quotient--;
+        }
+    }
+
+    setQuotient(negative, quotient);
+
+    return rem;
+}
+
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+bool FMOD(uint32_t opcode, uint32_t opcode2)
+{
+    return DYADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double op1, double op2) -> double { return computeRemainder<true>(op1, op2); });
+}
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA, bool SingleRounding = false>
 bool FMUL(uint32_t opcode, uint32_t opcode2)
@@ -390,9 +475,23 @@ bool FSGLMUL(uint32_t opcode, uint32_t opcode2)
     });
 }
 
-// FREM
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+bool FREM(uint32_t opcode, uint32_t opcode2)
+{
+    return DYADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double op1, double op2) -> double { return computeRemainder<false>(op1, op2); });
+}
 
-// FSCALE
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+bool FSCALE(uint32_t opcode, uint32_t opcode2)
+{
+    return DYADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double op1, double op2) -> double {
+        /* Infinity is not a valid scale, NaN shall be propagated */
+        if (isnan(op1) || __builtin_isinf(op1)) { return op2 + (op1 - op1); }
+
+        /* The scale is truncated. The limit is sufficient to bring any number to infinity or zero */
+        return scalbn(op2, op1 > 4096.0 ? 4096 : op1 < -4096.0 ? -4096 : (int)op1);
+    });
+}
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA, bool SingleRounding = false>
 bool FSUB(uint32_t opcode, uint32_t opcode2)
@@ -406,10 +505,13 @@ bool FSUB(uint32_t opcode, uint32_t opcode2)
 
 /* Monadic operations */
 
-template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA, bool SingleRounding = false>
 bool FABS(uint32_t opcode, uint32_t opcode2)
 {
-    return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { return fabs(value); });
+    return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { 
+        if constexpr (SingleRounding) { return roundToSingle(fabs(value)); }
+        else { return fabs(value); }
+    });
 }
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
@@ -460,9 +562,56 @@ bool FETOXM1(uint32_t opcode, uint32_t opcode2)
     return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { return expm1(value); });
 }
 
-// FGETEXP
+/* Split non-zero, finite value into unbiased exponent and mantissa in range 1.0 <= |mantissa| < 2.0 */
+static void splitFP(double value, int& exponent, double& mantissa)
+{
+    uint64_t bits = std::bit_cast<uint64_t>(value);
+    uint64_t fraction = bits & 0x000fffffffffffffULL;
 
-// FGETMAN
+    exponent = (bits >> 52) & 0x7ff;
+
+    /* Denormals of double precision are regular numbers in extended precision, normalize them */
+    if (exponent == 0) {
+        const int shift = std::countl_zero(fraction) - 11;
+        fraction = (fraction << shift) & 0x000fffffffffffffULL;
+        exponent = 1 - shift;
+    }
+
+    exponent -= 1023;
+    mantissa = std::bit_cast<double>((bits & 0x8000000000000000ULL) | 0x3ff0000000000000ULL | fraction);
+}
+
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+bool FGETEXP(uint32_t opcode, uint32_t opcode2)
+{
+    return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double {
+        int exponent;
+        double mantissa;
+
+        /* Zero and NaN are returned unchanged, infinity gives NaN */
+        if (value == 0.0 || isnan(value)) { return value; }
+        if (__builtin_isinf(value)) { return value - value; }
+
+        splitFP(value, exponent, mantissa);
+        return exponent;
+    });
+}
+
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+bool FGETMAN(uint32_t opcode, uint32_t opcode2)
+{
+    return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double {
+        int exponent;
+        double mantissa;
+
+        /* Zero and NaN are returned unchanged, infinity gives NaN */
+        if (value == 0.0 || isnan(value)) { return value; }
+        if (__builtin_isinf(value)) { return value - value; }
+
+        splitFP(value, exponent, mantissa);
+        return mantissa;
+    });
+}
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
 bool FINT(uint32_t opcode, uint32_t opcode2)
@@ -524,7 +673,23 @@ bool FSIN(uint32_t opcode, uint32_t opcode2)
     return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { return sin(value); });
 }
 
-// FSINCOS - special case!
+template<bool RegToReg>
+bool FSINCOS(uint32_t opcode, uint32_t opcode2)
+{
+    double value;
+
+    if (!loadSource<RegToReg>(opcode, opcode2, value)) { return false; }
+
+    const struct double2 result = sincos(value);
+
+    /* If both destinations are the same register, sine is the one which stays there */
+    setFP<double>(opcode2 & 7, result.d[1]);
+    setFP<double>((opcode2 >> 7) & 7, result.d[0]);
+
+    updateFlagsFPU(result.d[0]);
+
+    return true;
+}
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
 bool FSINH(uint32_t opcode, uint32_t opcode2)
@@ -532,10 +697,13 @@ bool FSINH(uint32_t opcode, uint32_t opcode2)
     return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { return sinh(value); });
 }
 
-template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
+template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA, bool SingleRounding = false>
 bool FSQRT(uint32_t opcode, uint32_t opcode2)
 {
-    return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { return sqrt(value); });
+    return MONADIC<RegToReg, DstReg, SrcReg>(opcode, opcode2, [](double value) -> double { 
+        if constexpr (SingleRounding) { return roundToSingle(sqrt(value)); }
+        else { return sqrt(value); }
+    });
 }
 
 template<bool RegToReg, uint8_t DstReg = DEFAULT_EA, uint8_t SrcReg = DEFAULT_EA>
@@ -832,10 +1000,10 @@ bool FMOVE_to_EA(uint32_t opcode, uint32_t opcode2)
 
     if (mode == 0 && (format == 0 || format == 1 || format == 4 || format == 6)) {
         switch (format) {
-            case 0: setD<int32_t>(reg, (int32_t)value); break;
+            case 0: setD<int32_t>(reg, convertToInt<int32_t>(value)); break;
             case 1: f32.f = value; setD<uint32_t>(reg, f32.u32); break;
-            case 4: setD<int16_t>(reg, (int16_t)value); break;
-            case 6: setD<int8_t>(reg, (int8_t)value); break;
+            case 4: setD<int16_t>(reg, convertToInt<int16_t>(value)); break;
+            case 6: setD<int8_t>(reg, convertToInt<int8_t>(value)); break;
         }
         return true;
     } else {
@@ -843,7 +1011,7 @@ bool FMOVE_to_EA(uint32_t opcode, uint32_t opcode2)
 
         switch (format) {
             case 0: 
-                *(int32_t*)(uintptr_t)getEA<uint32_t>(mode, reg) = (int32_t)value; 
+                *(int32_t*)(uintptr_t)getEA<uint32_t>(mode, reg) = convertToInt<int32_t>(value); 
                 break;
             case 1: 
                 *(float*)(uintptr_t)getEA<float>(mode, reg) = (float)value;
@@ -857,13 +1025,13 @@ bool FMOVE_to_EA(uint32_t opcode, uint32_t opcode2)
                 *(packed_t*)(uintptr_t)getEA<uint32_t[3]>(mode, reg) = DoubleToPacked(value, k);
                 break;
             case 4: 
-                *(uint16_t*)(uintptr_t)getEA<uint16_t>(mode, reg) = (int16_t)value;
+                *(int16_t*)(uintptr_t)getEA<uint16_t>(mode, reg) = convertToInt<int16_t>(value);
                 break;
             case 5: 
                 *(double*)(uintptr_t)getEA<double>(mode, reg) = value;
                 break;
             case 6:
-                *(int8_t*)(uintptr_t)getEA<uint8_t>(mode, reg) = (int8_t)value; 
+                *(int8_t*)(uintptr_t)getEA<uint8_t>(mode, reg) = convertToInt<int8_t>(value); 
                 break;
             case 7: 
                 k = getD<uint8_t>((opcode2 >> 4) & 7); 
@@ -889,6 +1057,8 @@ static consteval std::array<INTERPRET_FPU_Function, 128> buildExtensionFieldServ
     table[0x02] = FSINH<RegToReg>;
     table[0x03] = FINTRZ<RegToReg>;
     table[0x04] = FSQRT<RegToReg>;
+    table[0x41] = FSQRT<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;  // FSSQRT
+    table[0x45] = FSQRT<RegToReg>;  // FDSQRT
     table[0x06] = FLOGNP1<RegToReg>;
     table[0x08] = FETOXM1<RegToReg>;
     table[0x09] = FTANH<RegToReg>;
@@ -904,18 +1074,20 @@ static consteval std::array<INTERPRET_FPU_Function, 128> buildExtensionFieldServ
     table[0x15] = FLOG10<RegToReg>;
     table[0x16] = FLOG2<RegToReg>;
     table[0x18] = FABS<RegToReg>;
+    table[0x58] = FABS<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;   // FSABS
+    table[0x5C] = FABS<RegToReg>;   // FDABS
     table[0x19] = FCOSH<RegToReg>;
     table[0x1A] = FNEG<RegToReg>;
     table[0x5A] = FNEG<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;   // FSNEG
     table[0x5E] = FNEG<RegToReg>;   // FDNEG
     table[0x1C] = FACOS<RegToReg>;
     table[0x1D] = FCOS<RegToReg>;
-    //table[0x1E] = FGETEXP<RegToReg>;
-    //table[0x1F] = FGETMAN<RegToReg>;
+    table[0x1E] = FGETEXP<RegToReg>;
+    table[0x1F] = FGETMAN<RegToReg>;
     table[0x20] = FDIV<RegToReg>;
     table[0x60] = FDIV<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;   // FSDIV
     table[0x64] = FDIV<RegToReg>;   // FDDIV
-    //table[0x21] = FMOD<RegToReg>;
+    table[0x21] = FMOD<RegToReg>;
     table[0x22] = FADD<RegToReg>;
     table[0x62] = FADD<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;   // FSADD
     table[0x66] = FADD<RegToReg>;   // FDADD
@@ -923,13 +1095,15 @@ static consteval std::array<INTERPRET_FPU_Function, 128> buildExtensionFieldServ
     table[0x63] = FMUL<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;   // FSMUL
     table[0x67] = FMUL<RegToReg>;   // FDMUL
     table[0x24] = FSGLDIV<RegToReg>;
-    //table[0x25] = FREM<RegToReg>;
-    //table[0x26] = FSCALE<RegToReg>;
+    table[0x25] = FREM<RegToReg>;
+    table[0x26] = FSCALE<RegToReg>;
     table[0x27] = FSGLMUL<RegToReg>;
     table[0x28] = FSUB<RegToReg>;
     table[0x68] = FSUB<RegToReg, DEFAULT_EA, DEFAULT_EA, true>;   // FSSUB
     table[0x6c] = FSUB<RegToReg>;   // FDSUB
-    /* table[0x30..0x37] = FSINCOS */
+    for (int i = 0x30; i <= 0x37; ++i) {
+        table[i] = FSINCOS<RegToReg>;
+    }
     table[0x38] = FCMP<RegToReg>;
     table[0x3A] = FTST<RegToReg>;
     table[0x40] = FMOVE<RegToReg, DEFAULT_EA, DEFAULT_EA, true>; // FSMOVE
