@@ -1020,10 +1020,19 @@ int lbzux(PPCTranslatorContext *tc, uint32_t opcode)
     GPR reg_ra = tc->mapGPRForReadAndWrite(ra);
     GPR reg_rd = tc->mapGPRForWrite(rd);
 
-    tc->emit({ 
-        ldrb_regoffset(reg_ra, reg_rd, reg_rb, SXTW),
-        add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
-    });
+    if (rd == rb) {
+        GPR tmp = GPR::allocate();
+        tc->emit({
+            add_reg(tmp, reg_ra, reg_rb, LSL, 0),
+            ldrb_offset(tmp, reg_rd, 0),
+            mov_reg(reg_ra, tmp)
+        });
+    } else {
+        tc->emit({
+            ldrb_regoffset(reg_ra, reg_rd, reg_rb, SXTW),
+            add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
+        });
+    }
 
     tc->advancePC(4);
 
@@ -1195,10 +1204,19 @@ int lhaux(PPCTranslatorContext *tc, uint32_t opcode)
     GPR reg_ra = tc->mapGPRForReadAndWrite(ra);
     GPR reg_rd = tc->mapGPRForWrite(rd);
 
-    tc->emit({ 
-        ldrsh_regoffset(reg_ra, reg_rd, reg_rb, SXTW, 0),
-        add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
-    });
+    if (rd == rb) {
+        GPR tmp = GPR::allocate();
+        tc->emit({
+            add_reg(tmp, reg_ra, reg_rb, LSL, 0),
+            ldrsh_offset(tmp, reg_rd, 0),
+            mov_reg(reg_ra, tmp)
+        });
+    } else {
+        tc->emit({
+            ldrsh_regoffset(reg_ra, reg_rd, reg_rb, SXTW, 0),
+            add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
+        });
+    }
 
     tc->advancePC(4);
 
@@ -1349,10 +1367,19 @@ int lhzux(PPCTranslatorContext *tc, uint32_t opcode)
     GPR reg_ra = tc->mapGPRForReadAndWrite(ra);
     GPR reg_rd = tc->mapGPRForWrite(rd);
     
-    tc->emit({ 
-        ldrh_regoffset(reg_ra, reg_rd, reg_rb, SXTW, 0),
-        add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
-    });
+    if (rd == rb) {
+        GPR tmp = GPR::allocate();
+        tc->emit({
+            add_reg(tmp, reg_ra, reg_rb, LSL, 0),
+            ldrh_offset(tmp, reg_rd, 0),
+            mov_reg(reg_ra, tmp)
+        });
+    } else {
+        tc->emit({
+            ldrh_regoffset(reg_ra, reg_rd, reg_rb, SXTW, 0),
+            add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
+        });
+    }
 
     tc->advancePC(4);
 
@@ -1525,13 +1552,20 @@ int lwzux(PPCTranslatorContext *tc, uint32_t opcode)
     GPR reg_rb = tc->mapGPRForRead(rb);
     GPR reg_ra = tc->mapGPRForReadAndWrite(ra);
     GPR reg_rd = tc->mapGPRForWrite(rd);
-
-    /* If Ra is 0, then address is the displacement, only */
     
-    tc->emit({ 
-        ldr_regoffset(reg_ra, reg_rd, reg_rb, SXTW, 0),
-        add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
-    });
+    if (rd == rb) {
+        GPR tmp = GPR::allocate();
+        tc->emit({
+            add_reg(tmp, reg_ra, reg_rb, LSL, 0),
+            ldr_offset(tmp, reg_rd, 0),
+            mov_reg(reg_ra, tmp)
+        });
+    } else {
+        tc->emit({
+            ldr_regoffset(reg_ra, reg_rd, reg_rb, SXTW, 0),
+            add_reg(reg_ra, reg_ra, reg_rb, LSL, 0)
+        });
+    }
 
     tc->advancePC(4);
 
