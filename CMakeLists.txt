@@ -248,12 +248,14 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
                 bin_to_header(${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps16.bin.gz)
                 bin_to_header(${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps32.bin.gz)
                 bin_to_header(${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps32_stealth.bin.gz)
-                install(DIRECTORY ${CMAKE_SOURCE_DIR}/firmware/pistorm DESTINATION firmware/)
+                install(DIRECTORY ${CMAKE_SOURCE_DIR}/firmware/pistorm DESTINATION firmware/
+                    PATTERN "firmware_ps32_bcm2712*" EXCLUDE)
             else()
                 install(DIRECTORY ${CMAKE_SOURCE_DIR}/firmware/pistorm-classic DESTINATION firmware/)
             endif()
+            set(KERNEL_NAME Emu68-${VARIANT}.gz)
             configure_file(scripts/config_pistorm.txt scripts/config.txt @ONLY)
-            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME Emu68-${VARIANT}.gz)
+            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME ${KERNEL_NAME})
             install(FILES ${CMAKE_BINARY_DIR}/scripts/config.txt DESTINATION .)
             install(FILES ${CMAKE_SOURCE_DIR}/documentation/overlays.md DESTINATION overlays/)
         else()
@@ -269,15 +271,25 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
             src/raspi/topaz.c
         )
         include_directories(src/bcm2712)
+        install(FILES
+            ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-5-b.dtb
+            ${CMAKE_SOURCE_DIR}/firmware/bcm2712d0-rpi-5-b.dtb
+            ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-cm5-cm5io.dtb
+            ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-cm5l-cm5io.dtb
+            DESTINATION .
+        )
         if(${VARIANT} STREQUAL "pistorm")
             list(APPEND TARGET_FILES
                 src/pistorm/ps_bcm2712_efinix.c
             )
             file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/include)
             bin_to_header(${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps32_bcm2712.bin.gz)
+            set(KERNEL_NAME Emu68-pistorm5.gz)
             configure_file(scripts/config_pistorm.txt scripts/config.txt @ONLY)
-            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME Emu68-${TARGET}-${VARIANT}.gz)
+            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME ${KERNEL_NAME})
             install(FILES ${CMAKE_BINARY_DIR}/scripts/config.txt DESTINATION .)
+            install(FILES ${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps32_bcm2712.LICENSE.txt DESTINATION firmware/pistorm/)
+            install(FILES ${CMAKE_SOURCE_DIR}/documentation/overlays.md DESTINATION overlays/)
         else()
             install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION .)
             install(FILES ${CMAKE_SOURCE_DIR}/scripts/config.txt DESTINATION .)
