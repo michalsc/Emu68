@@ -381,6 +381,81 @@ void bcm2712_map_mmio_and_dt(void)
             pctl[6] = __builtin_bswap32(p6);
         }
 
+        /* CM5 Wi-Fi/BT antenna switch (AON GPIO 5 = ANT1, 6 = ANT2) from DeviceTree hogs */
+        {
+            static const char *const ant_paths[2] = {
+                "/soc@107c000000/gpio@7d517c00/ant1-hog",
+                "/soc@107c000000/gpio@7d517c00/ant2-hog",
+            };
+            uint32_t ant_mask = 0;
+            uint32_t ant_val = 0;
+
+            for (int i = 0; i < 2; i++) {
+                of_node_t *hog = dt_find_node(ant_paths[i]);
+                if (!hog)
+                    continue;
+
+                of_property_t *st = dt_find_property(hog, "status");
+                if (st && st->op_value && st->op_length >= 8 &&
+                    __builtin_memcmp(st->op_value, "disabled", 8) == 0)
+                    continue;
+
+                uint32_t pin = (uint32_t)(5 + i);
+                uint32_t active_low = 0;
+                of_property_t *gp = dt_find_property(hog, "gpios");
+                if (gp && gp->op_value && gp->op_length >= 8) {
+                    const uint32_t *cells = (const uint32_t *)gp->op_value;
+                    pin = cells[0];
+                    active_low = cells[1] & 1u;
+                }
+                if (pin != 5u && pin != 6u)
+                    continue;
+
+                int high = -1;
+                if (dt_find_property(hog, "output-high"))
+                    high = active_low ? 0 : 1;
+                else if (dt_find_property(hog, "output-low"))
+                    high = active_low ? 1 : 0;
+                if (high < 0)
+                    continue;
+
+                ant_mask |= (1u << pin);
+                if (high)
+                    ant_val |= (1u << pin);
+            }
+
+            if (ant_mask != 0) {
+                /* On CM5, AON GPIO 5 is repurposed from SD_CD_N (active-low) to ANT1.
+                 * Driving ANT1 high makes the SDHCI controller see card-removed unless
+                 * CFG_CTRL (SDHCI+0x400) forces SDCD_N test override (bit31=1, bit30=0). */
+                volatile uint32_t *sdhci_cfg = (volatile uint32_t *)0xf2fff400ULL;
+                uint32_t cfg = __builtin_bswap32(*sdhci_cfg);
+                *sdhci_cfg = __builtin_bswap32((cfg | (1u << 31)) & ~(1u << 30));
+
+                volatile uint32_t *aon_pctl = (volatile uint32_t *)0xf5510700ULL;
+                volatile uint32_t *gio_aon  = (volatile uint32_t *)0xf5517c00ULL;
+
+                uint32_t mux3 = __builtin_bswap32(aon_pctl[3]);
+                uint32_t new_mux3 = mux3;
+                if (ant_mask & (1u << 5)) new_mux3 &= ~(0xfu << 20);
+                if (ant_mask & (1u << 6)) new_mux3 &= ~(0xfu << 24);
+                if (new_mux3 != mux3)
+                    aon_pctl[3] = __builtin_bswap32(new_mux3);
+
+                /* Set data bits BEFORE enabling output direction; preserve SD_VCC/SD_1V8/ACT_LED */
+                uint32_t aon_data = __builtin_bswap32(gio_aon[0x04 / 4]);
+                aon_data = (aon_data & ~ant_mask) | ant_val;
+                gio_aon[0x04 / 4] = __builtin_bswap32(aon_data);
+
+                uint32_t aon_dir = __builtin_bswap32(gio_aon[0x08 / 4]);
+                aon_dir &= ~ant_mask; /* 0 = output */
+                gio_aon[0x08 / 4] = __builtin_bswap32(aon_dir);
+
+                kprintf("[WIFI] CM5 antenna switch: ANT1=%u ANT2=%u (mask=0x%x data=0x%08x dir=0x%08x)\n",
+                        (ant_val >> 5) & 1u, (ant_val >> 6) & 1u, ant_mask, aon_data, aon_dir);
+            }
+        }
+
         /* Pulse WL_ON (GIO bank 0, bit 28): LOW 20 ms -> HIGH 150 ms */
         uint32_t iodir = __builtin_bswap32(gio[0x08 / 4]);
         iodir &= ~(1u << 28);
