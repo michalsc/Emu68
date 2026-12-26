@@ -116,25 +116,20 @@ jobs:
   deploy:
     runs-on: ubuntu-24.04
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
 
-    strategy:
-      matrix:
-        targ: [raspi, pistorm, pistorm-classic, pistorm5]
-        # Not built in forks, see above
-        exclude:
-        - targ: ${{ github.repository != 'michalsc/Emu68' && 'pistorm5' || 'none' }}
-
-    steps:  
-    - name: Download Artifact
+    steps:
+    - name: Download Artifacts
       uses: actions/download-artifact@v7
       with:
-        name: emu68-archive-${{matrix.targ}}
+        pattern: emu68-archive-*
+        merge-multiple: true
         path: ${{runner.workspace}}/uploads
-    
+
     - name: Release
-      uses: softprops/action-gh-release@v1
-      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v3
       with:
-        files: ${{runner.workspace}}/uploads/**
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        files: ${{runner.workspace}}/uploads/*.zip
+        fail_on_unmatched_files: true
