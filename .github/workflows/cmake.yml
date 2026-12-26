@@ -16,7 +16,11 @@ jobs:
 
     strategy:
       matrix:
-        targ: [raspi, pistorm, pistorm-classic]
+        targ: [raspi, pistorm, pistorm-classic, pistorm5]
+        # The PiStorm32-lite bitstream for Pi5 is licensed for official Emu68 builds only,
+        # so forks must neither build nor upload this target.
+        exclude:
+        - targ: ${{ github.repository != 'michalsc/Emu68' && 'pistorm5' || 'none' }}
 
     steps:
     - uses: actions/checkout@v7
@@ -72,6 +76,12 @@ jobs:
       # The CMake binaries on the Github Actions machines are (as of this writing) 3.12
       run: cmake $GITHUB_WORKSPACE -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_INSTALL_PREFIX=${{runner.workspace}}/install -DTARGET=raspi64 -DVARIANT=pistorm-classic -DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/toolchains/aarch64-linux-gnu.cmake
 
+    - name: Configure CMake - PiStorm Pi5
+      if: ${{ matrix.targ == 'pistorm5' }}
+      shell: bash
+      working-directory: ${{runner.workspace}}/build
+      run: cmake $GITHUB_WORKSPACE -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_INSTALL_PREFIX=${{runner.workspace}}/install -DTARGET=bcm2712 -DVARIANT=pistorm -DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/toolchains/aarch64-linux-gnu.cmake
+
     - name: Build
       working-directory: ${{runner.workspace}}/build
       shell: bash
@@ -109,7 +119,10 @@ jobs:
 
     strategy:
       matrix:
-        targ: [raspi, pistorm, pistorm-classic]
+        targ: [raspi, pistorm, pistorm-classic, pistorm5]
+        # Not built in forks, see above
+        exclude:
+        - targ: ${{ github.repository != 'michalsc/Emu68' && 'pistorm5' || 'none' }}
 
     steps:  
     - name: Download Artifact
