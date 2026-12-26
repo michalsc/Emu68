@@ -212,7 +212,7 @@ static void map(struct ExpansionBoard *board)
     uint32_t total_length = 0;
     void *rom_modules = 0;
     void *virt_base = (void*)((uintptr_t)board->map_base + 0x1000);
-    
+
     build_fdt();
 
     kprintf("[BOARD] Mapping ZIII Emu68 ROM board at address %08x\n", board->map_base);
@@ -246,6 +246,11 @@ static void map(struct ExpansionBoard *board)
 
     mmu_map(mmu_virt2phys((uintptr_t)rom_modules), board->map_base + 0x1000, total_length, MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_READ_ONLY | MMU_ATTR_CACHED, 0);
 
+    /* Put total length into ROM so that the scanner know when to stop */
+    *((uint32_t *)rom_modules) = total_length;
+    rom_modules = (void*)((uintptr_t)rom_modules + 4);
+    virt_base = (void*)((uintptr_t)virt_base + 4);
+
     for (int i=0; roms[i].rom_base; i++)
     {
         if (!globals.ppc_enable && roms[i].rom_base == powerpc_library)
@@ -274,6 +279,7 @@ static void map(struct ExpansionBoard *board)
             virt_base = (void*)((uintptr_t)virt_base + size);
         }
     }
+
     clear_entire_dcache();
     __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
 }
