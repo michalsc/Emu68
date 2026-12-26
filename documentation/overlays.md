@@ -76,7 +76,7 @@ Main overlay controlling behavior of Emu68 with following parameters:
 | --------------------- | --------------------------------------------------------------------------------------------- |
 | ``no_fpu``            | Disables the FPU entirely. Every FPU instruction will throw an exception                      |
 | ``interpreter``       | Enable interpreter which activates when instruction cache is disabled. Alias: ``INT``         |
-| ``vbr_move``          | Requests 68040.library to move VBR to FAST memory, see the note below                         |
+| ``vbr_move``          | Requests 68040.library to move VBR to FAST memory                                             |
 | ``z3_disable``        | Disables all virtual Zorro boards of Emu68, including the one with boot-time drivers          |
 | ``m68k_jit_size=num`` | Size of the M68k JIT cache in megabytes, default is 64                                        |
 | ``ppc_enable``        | Activates PPC JIT translator running in parallel on another AArch64 CPU core                  |
@@ -91,10 +91,6 @@ Main overlay controlling behavior of Emu68 with following parameters:
 | ``args=text``         | Stores ``text`` in the ``args`` property of the ``/emu68`` node. Emu68 itself does not use it |
 
 Values outside of the allowed range are adjusted to the nearest valid one.
-
-**Note:** The 68040.library currently embedded in Emu68 does not evaluate the overlay parameter
-``vbr_move`` yet. It still looks for the word ``vbr_move`` in the kernel command line, therefore it has
-to be placed in cmdline.txt in order to move VBR.
 
 ### diagnostic.dtbo
 
