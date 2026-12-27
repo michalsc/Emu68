@@ -14,6 +14,7 @@
 //#include "ps_protocol.h"
 #include "M68k.h"
 #include <stdint.h>
+#include <emu68/m68k/mmu040.h>
 
 union CacheLine
 {
@@ -49,6 +50,25 @@ struct Cache
 
 struct Cache *IC;
 struct Cache *DC;
+
+/* Read a line from 68k memory. The address is physical if 68040 MMU is active */
+static inline uint128_t cache_load_line(uint32_t address)
+{
+    if (unlikely(mmu040_active))
+    {
+        uint64_t v[2];
+        mmu040_bus_read(address, 16, v);
+        return (uint128_t){ .hi = v[0], .lo = v[1] };
+    }
+
+    /*
+        Address on the 68k bus causes a data abort and the load is emulated there. The handler does
+        not know loads of 128-bit SIMD registers, so do not leave the choice to the compiler.
+    */
+    uint64_t hi, lo;
+    __asm__ volatile("ldp %0, %1, [%2]":"=&r"(hi),"=r"(lo):"r"((uintptr_t)address):"memory");
+    return (uint128_t){ .hi = hi, .lo = lo };
+}
 
 void cache_mark_hit(struct Cache *cache, int set, int way)
 {
@@ -275,7 +295,7 @@ uint128_t cache_read_128(enum CacheType type, uint32_t address)
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -294,6 +314,10 @@ uint128_t cache_read_128(enum CacheType type, uint32_t address)
 
 uint64_t cache_read_64(enum CacheType type, uint32_t address)
 {
+    /* JIT translator with 68040 MMU active reads logical addresses */
+    if (unlikely(mmu040_jit_fetch))
+        return ((uint64_t)cache_read_32(type, address) << 32) | cache_read_32(type, address + 4);
+
     struct Cache *cache = (type == ICACHE) ? IC : DC;
     const uint32_t tag = GET_TAG(address);
     const uint32_t set = GET_SET(address);
@@ -390,7 +414,7 @@ uint64_t cache_read_64(enum CacheType type, uint32_t address)
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -409,6 +433,10 @@ uint64_t cache_read_64(enum CacheType type, uint32_t address)
 
 uint32_t cache_read_32(enum CacheType type, uint32_t address)
 {
+    /* JIT translator with 68040 MMU active reads logical addresses */
+    if (unlikely(mmu040_jit_fetch))
+        return ((uint32_t)mmu040_jit_read16(address) << 16) | mmu040_jit_read16(address + 2);
+
     struct Cache *cache = (type == ICACHE) ? IC : DC;
     const uint32_t tag = GET_TAG(address);
     const uint32_t set = GET_SET(address);
@@ -483,7 +511,7 @@ uint32_t cache_read_32(enum CacheType type, uint32_t address)
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -501,6 +529,10 @@ uint32_t cache_read_32(enum CacheType type, uint32_t address)
 
 uint16_t cache_read_16(enum CacheType type, uint32_t address)
 {
+    /* JIT translator with 68040 MMU active reads logical addresses */
+    if (unlikely(mmu040_jit_fetch))
+        return mmu040_jit_read16(address);
+
     struct Cache *cache = (type == ICACHE) ? IC : DC;
     const uint32_t tag = GET_TAG(address);
     const uint32_t set = GET_SET(address);
@@ -559,7 +591,7 @@ uint16_t cache_read_16(enum CacheType type, uint32_t address)
 
         /* Load the cache line */
         //kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0);
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -577,6 +609,10 @@ uint16_t cache_read_16(enum CacheType type, uint32_t address)
 
 uint8_t cache_read_8(enum CacheType type, uint32_t address)
 {
+    /* JIT translator with 68040 MMU active reads logical addresses */
+    if (unlikely(mmu040_jit_fetch))
+        return mmu040_jit_read16(address & ~1) >> ((address & 1) ? 0 : 8);
+
     struct Cache *cache = (type == ICACHE) ? IC : DC;
     const uint32_t tag = GET_TAG(address);
     const uint32_t set = GET_SET(address);
@@ -627,7 +663,7 @@ uint8_t cache_read_8(enum CacheType type, uint32_t address)
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -788,7 +824,7 @@ int cache_write_64(enum CacheType type, uint32_t address, uint64_t data, uint8_t
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -889,7 +925,7 @@ int cache_write_32(enum CacheType type, uint32_t address, uint32_t data, uint8_t
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -996,7 +1032,7 @@ int cache_write_16(enum CacheType type, uint32_t address, uint16_t data, uint8_t
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;
@@ -1096,7 +1132,7 @@ int cache_write_8(enum CacheType type, uint32_t address, uint8_t data, uint8_t w
 
         /* Load the cache line */
         D(kprintf("[CACHE]   loading line from address %08x\n", address & 0xfffffff0));
-        cache->c_Lines[set][way].cl_128 = *(uint128_t *)(uintptr_t)(address & 0xfffffff0);
+        cache->c_Lines[set][way].cl_128 = cache_load_line(address & 0xfffffff0);
 
         /* Update tag, mark page as valid */
         cache->c_Flags[set][way] = F_VALID;

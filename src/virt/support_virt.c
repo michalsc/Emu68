@@ -11,6 +11,7 @@
 #include <stdarg.h>
 
 #include "support.h"
+#include <emu68/m68k/mmu040.h>
 
 static int serial_up = 0;
 
@@ -61,13 +62,13 @@ void kprintf(const char * restrict format, ...)
 {
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putByte, (void*)0x09000000, format, v);
+    vkprintf_pc(putByte, (void*)(M68K_PHYS_WINDOW + 0x09000000), format, v);
     va_end(v);
 }
 
 void vkprintf(const char * restrict format, va_list args)
 {
-    vkprintf_pc(putByte, (void*)0x09000000, format, args);
+    vkprintf_pc(putByte, (void*)(M68K_PHYS_WINDOW + 0x09000000), format, args);
 }
 
 void setup_serial()

@@ -53,6 +53,17 @@ void RA_StoreDirtyFPURegs(struct TranslatorContext *ctx);
 uint8_t RA_TryCTX(struct TranslatorContext *ctx);
 uint8_t RA_GetCTX(struct TranslatorContext *ctx);
 void RA_FlushCTX(struct TranslatorContext *ctx);
+/* Copy of the allocator state, used to take back code of one instruction */
+struct RAState {
+    uint16_t register_pool, changed_mask;
+    uint8_t fpu_allocstate;
+    uint8_t reg_CC, mod_CC, reg_CTX, reg_FPCR, mod_FPCR, reg_FPSR, mod_FPSR;
+};
+void RA_SaveAllocator(struct RAState *state);
+void RA_RestoreAllocator(const struct RAState *state);
+bool RA_WasDirty(const struct RAState *state);
+void RA_SyncState(struct TranslatorContext *ctx);
+
 int RA_IsCCLoaded();
 int RA_IsCCModified();
 uint8_t RA_GetCC(struct TranslatorContext *ctx);

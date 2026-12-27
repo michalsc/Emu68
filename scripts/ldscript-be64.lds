@@ -60,6 +60,23 @@ SECTIONS
         *(.int.jumptable.d)
         *(.int.jumptable.e)
         *(.int.jumptable.f)
+        __interpreter_mmu_jumptable_start = .;
+        *(.int_mmu.jumptable.0)
+        *(.int_mmu.jumptable.1)
+        *(.int_mmu.jumptable.2)
+        *(.int_mmu.jumptable.3)
+        *(.int_mmu.jumptable.4)
+        *(.int_mmu.jumptable.5)
+        *(.int_mmu.jumptable.6)
+        *(.int_mmu.jumptable.7)
+        *(.int_mmu.jumptable.8)
+        *(.int_mmu.jumptable.9)
+        *(.int_mmu.jumptable.a)
+        *(.int_mmu.jumptable.b)
+        *(.int_mmu.jumptable.c)
+        *(.int_mmu.jumptable.d)
+        *(.int_mmu.jumptable.e)
+        *(.int_mmu.jumptable.f)
     }
 
     .sdata2 : { *(.sdata2) *(.sdata2.*) *(.gnu.linkonce.s2.*) }

@@ -3,6 +3,8 @@ project(Emu68 VERSION 26.0)
 set(PROJECT_VERSION 26.0)
 
 option(ENABLE_DISASM "Enable disassembler" OFF)
+option(ENABLE_MMU040 "Enable 68040 MMU emulation" ON)
+option(ENABLE_MMU040_REPORT "Show a report about the MMU after a fatal error or when Ctrl+Help is pressed" OFF)
 option(ENABLE_SWD_68K "Enable optional 68k SWD debug/automation agent (BCM2712)" OFF)
 
 include(cmake/verstring.cmake)
@@ -71,6 +73,24 @@ set(BASE_FILES
     src/address_space.c
 )
 
+set(INTERPRETER_FILES
+    src/M68k_Interpreter.cpp
+    src/M68k_INT_LINE0.cpp
+    src/M68k_INT_LINE4.cpp
+    src/M68k_INT_LINE5.cpp
+    src/M68k_INT_LINE6.cpp
+    src/M68k_INT_LINE7.cpp
+    src/M68k_INT_LINE8.cpp
+    src/M68k_INT_LINE9.cpp
+    src/M68k_INT_LINEA.cpp
+    src/M68k_INT_LINEB.cpp
+    src/M68k_INT_LINEC.cpp
+    src/M68k_INT_LINED.cpp
+    src/M68k_INT_LINEE.cpp
+    src/M68k_INT_LINEF.cpp
+    src/M68k_INT_MOVE.cpp
+)
+
 set(EMU68_FILES
     src/M68k_Translator.c
     src/M68k_SR.c
@@ -107,6 +127,10 @@ set(EMU68_FILES
     src/M68k_ExceptionEntry.c
     src/M68k_CC.c
     src/ExecutionLoop.c
+    src/M68k_MMULoop.c
+    src/M68k_MMU040.c
+    src/M68k_Fetch.c
+    src/M68k_AccessFault.c
     src/TranslatorContext.cpp
     src/PPC_Translator.cpp
     src/PPC_ExecutionLoop.cpp
@@ -204,9 +228,17 @@ set_source_files_properties(
 
 # ExecutionLoop breaks the C ABI for aarch64. All m68k registers are fixed (x13-x29)
 # The temporary arm code and PC are fixed too (x12, x18)
-set_source_files_properties(src/ExecutionLoop.c PROPERTIES COMPILE_FLAGS 
+set_source_files_properties(src/ExecutionLoop.c src/M68k_MMULoop.c PROPERTIES COMPILE_FLAGS 
     "${M68K_FIXED_REGS}" ${CONTEXT_RESERVE_FLAGS})
 
+# 68040 MMU is used both with 68k registers live and from the data abort handler
+set_source_files_properties(
+    src/M68k_MMU040.c
+    src/M68k_Fetch.c
+    src/M68k_AccessFault.c
+    src/aarch64/mmu_shadow.c
+    src/aarch64/mmu_abort.c
+    PROPERTIES COMPILE_FLAGS "${M68K_FIXED_REGS} -mgeneral-regs-only -D_REGLOCK_H")
 
 # TODO: PPC need a check which regs need really to be saved here...
 set_source_files_properties(src/PPC_Translator.cpp PROPERTIES COMPILE_FLAGS 
@@ -345,6 +377,7 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                 add_compile_definitions(PISTORM_CLASSIC)
                 list(APPEND BASE_FILES
                     src/pistorm/ps_classic_protocol.c
+                    src/raspi/mmu_report.c
                     src/pistorm/cpld.c
                     src/pistorm/libxsvf/xsvf.c
                     src/pistorm/libxsvf/tap.c
@@ -370,6 +403,8 @@ endif()
 list(APPEND ARCH_FILES
     src/aarch64/start.c
     src/aarch64/mmu.c
+    src/aarch64/mmu_shadow.c
+    src/aarch64/mmu_abort.c
     src/aarch64/RegisterAllocator64.c
     src/aarch64/vectors.c
     src/aarch64/intc.c
@@ -388,6 +423,16 @@ add_link_options(
     -Wl,--format=elf64-bigaarch64
     -T ${LINKER_SCRIPT}
 )
+
+if(ENABLE_MMU040_REPORT)
+    add_compile_definitions(EMU68_MMU040_REPORT=1)
+endif()
+
+if(ENABLE_MMU040)
+    add_compile_definitions(EMU68_MMU040=1)
+else()
+    add_compile_definitions(EMU68_MMU040=0)
+endif()
 
 add_compile_options(
     -mbig-endian
@@ -415,7 +460,17 @@ if (CMAKE_COMPILER_IS_GNUCC AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 1
     add_compile_options(-mno-outline-atomics)
 endif()
 
+# Second copy of the interpreter, used when 68040 MMU is active
+if(ENABLE_MMU040)
+add_library(interpreter_mmu OBJECT ${INTERPRETER_FILES})
+target_compile_definitions(interpreter_mmu PRIVATE EMU68_MMU_INTERPRETER=1 Interpreter=InterpreterMMU)
+target_compile_options(interpreter_mmu PRIVATE -fno-rtti -fno-exceptions)
+target_include_directories(interpreter_mmu PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_BINARY_DIR}/include)
+set(INTERPRETER_MMU_OBJECTS $<TARGET_OBJECTS:interpreter_mmu>)
+endif()
+
 add_executable(Emu68.elf
+    ${INTERPRETER_MMU_OBJECTS}
     ${ARCH_FILES}
     ${TARGET_FILES}
     ${BASE_FILES}

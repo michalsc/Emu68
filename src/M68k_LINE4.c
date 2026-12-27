@@ -2247,11 +2247,14 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
                 RA_FreeARMRegister(ctx, tmp2);
                 RA_FreeARMRegister(ctx, tmp);
                 break;
-            case 0x003: // TCR - write bits 15, 14, read all zeros for now
+            case 0x003: // TCR - write bits 15, 14
                 tmp = RA_AllocARMRegister(ctx);
                 EMIT(ctx, 
+                    mov_reg(12, XZR), // <-- leave the JIT loop, MMU may have been turned on
                     bic_immed(tmp, reg, 30, 16),
+#if !EMU68_MMU040
                     bic_immed(tmp, tmp, 1, 32 - 15), // Clear E bit, do not allow turning on MMU
+#endif
                     strh_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, TCR))
                 );
                 RA_FreeARMRegister(ctx, tmp);
@@ -2259,6 +2262,7 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
             case 0x004: // ITT0
                 tmp = RA_AllocARMRegister(ctx);
                 EMIT(ctx, 
+                    mov_reg(12, XZR), // <-- leave the JIT loop, MMU may have been turned on
                     movn_immed_u16(tmp, 0x1c9b, 0),
                     and_reg(tmp, tmp, reg, LSL, 0),
                     str_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, ITT0))
@@ -2268,6 +2272,7 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
             case 0x005: // ITT1
                 tmp = RA_AllocARMRegister(ctx);
                 EMIT(ctx, 
+                    mov_reg(12, XZR), // <-- leave the JIT loop, MMU may have been turned on
                     movn_immed_u16(tmp, 0x1c9b, 0),
                     and_reg(tmp, tmp, reg, LSL, 0),
                     str_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, ITT1))
@@ -2277,6 +2282,7 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
             case 0x006: // DTT0
                 tmp = RA_AllocARMRegister(ctx);
                 EMIT(ctx, 
+                    mov_reg(12, XZR), // <-- leave the JIT loop, MMU may have been turned on
                     movn_immed_u16(tmp, 0x1c9b, 0),
                     and_reg(tmp, tmp, reg, LSL, 0),
                     str_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, DTT0))
@@ -2286,6 +2292,7 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
             case 0x007: // DTT1
                 tmp = RA_AllocARMRegister(ctx);
                 EMIT(ctx, 
+                    mov_reg(12, XZR), // <-- leave the JIT loop, MMU may have been turned on
                     movn_immed_u16(tmp, 0x1c9b, 0),
                     and_reg(tmp, tmp, reg, LSL, 0),
                     str_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, DTT1))

@@ -1109,7 +1109,7 @@ static constexpr auto ExtensionFieldService_EaToReg = buildExtensionFieldService
 
 void handleGeneralType(uint32_t opcode)
 {
-    uint32_t opcode2 = *getPC<uint16_t*>(2);
+    uint32_t opcode2 = fetchPC<uint16_t>(2);
     uint8_t opclass = (opcode2 >> 13) & 7;
     uint8_t rx = (opcode2 >> 10) & 7;
     uint8_t ry = (opcode2 >> 7) & 7;
@@ -1152,9 +1152,9 @@ void handleGeneralType(uint32_t opcode)
 
 void FDBcc(uint32_t opcode)
 {
-    uint32_t predicate = *getPC<uint16_t*>(2) & 0x1f;
+    uint32_t predicate = fetchPC<uint16_t>(2) & 0x1f;
     uint32_t pc_continue = getPC<uint32_t>(6);
-    uint32_t pc_loop = getPC<uint32_t>(4) + *getPC<int16_t*>(4);
+    uint32_t pc_loop = getPC<uint32_t>(4) + fetchPC<int16_t>(4);
 
     if (evalCondFPU(predicate)) {
         setPC(pc_continue);
@@ -1175,7 +1175,7 @@ void FDBcc(uint32_t opcode)
 
 void FScc(uint32_t opcode)
 {
-    uint32_t predicate = *getPC<uint16_t*>(2) & 0x1f;
+    uint32_t predicate = fetchPC<uint16_t>(2) & 0x1f;
 
     advancePC(4);
     commitPC();
@@ -1189,7 +1189,7 @@ void FScc(uint32_t opcode)
 
 void FTRAPcc(uint32_t opcode)
 {
-    uint32_t predicate = *getPC<uint16_t*>(2) & 0x1f;
+    uint32_t predicate = fetchPC<uint16_t>(2) & 0x1f;
     uint32_t orig_PC = getPC();
 
     switch (opcode & 7) {
@@ -1206,11 +1206,14 @@ void FTRAPcc(uint32_t opcode)
     }
 }
 
-/* PFLUSH in all variants is ignored as long as there is no MMU */
-void PFLUSH(uint32_t)
+/* PFLUSH in all variants is ignored as long as the MMU is not active */
+void PFLUSH([[maybe_unused]] uint32_t opcode)
 {
     /* PFLUSH requires supervisor rights */
     if (SR & SR_S) {
+#if EMU68_MMU_INTERPRETER
+        mmu040_pflush(opcode, getA<uint32_t>(opcode & 7));
+#endif
         advancePC(2);
         globals.trace_branch_flag = true;
     } else {
@@ -1218,15 +1221,57 @@ void PFLUSH(uint32_t)
     }
 }
 
-/* PTEST in all variants is ignored as long as there is no MMU */
-void PTEST(uint32_t)
+/* PTEST in all variants is ignored as long as the MMU is not active */
+void PTEST([[maybe_unused]] uint32_t opcode)
 {
     /* PTEST requires supervisor rights */
     if (SR & SR_S) {
+#if EMU68_MMU_INTERPRETER
+        const uint32_t addr = getA<uint32_t>(opcode & 7);
+        const uint32_t fc = __m68k_state->DFC;
+
+        mmu040_shadow_flush_page(addr, (fc & 4) != 0);
+        mmu040_ptest(addr, fc, (opcode & 0x20) == 0);
+#endif
         advancePC(2);
         globals.trace_branch_flag = true;
     } else {
         raiseException(VECTOR_PRIVILEGE_VIOLATION, ExceptionFrameFormat::FORMAT_0, 0, 0);
+    }
+}
+
+enum class CacheOp { IVAC, CVAC, CIVAC };
+
+/*
+    Data cache maintenance of one line. CINV and CPUSH use physical addresses, the range operation
+    of Emu68 uses logical ones.
+*/
+template<CacheOp Op>
+[[gnu::always_inline]] inline void cacheLineOp(uint32_t address, [[maybe_unused]] bool logical = false)
+{
+#if EMU68_MMU_INTERPRETER
+    struct m68k_target target;
+
+    if (logical) {
+        mmu040_xlat_t x = mmu040_translate(address, MMU040_PROBE | MMU040_SUPER);
+        if (x.result != MMU040_OK) return;
+        address = x.phys;
+    }
+
+    m68k_phys_resolve(address, &target);
+    if (target.desc == 0) return;
+
+    const uint64_t ptr = M68K_PHYS_WINDOW + address;
+#else
+    const uint64_t ptr = address;
+#endif
+
+    if constexpr (Op == CacheOp::IVAC) {
+        asm volatile("dc ivac, %0"::"r"(ptr));
+    } else if constexpr (Op == CacheOp::CVAC) {
+        asm volatile("dc cvac, %0"::"r"(ptr));
+    } else {
+        asm volatile("dc civac, %0"::"r"(ptr));
     }
 }
 
@@ -1252,27 +1297,43 @@ void CINV(uint32_t opcode)
                     case 1: // Line
                         tmp = getA<uint32_t>(opcode & 7);
                         tmp &= ~((1 << globals.dcache_mask_bits) - 1);
-                        asm volatile("dc ivac, %0; dsb sy;"::"r"(tmp));
+                        cacheLineOp<CacheOp::IVAC>(tmp);
+                        asm volatile("dsb sy");
                         break;
                     case 2: // Page
                         tmp = getA<uint32_t>(opcode & 7);
                         tmp = tmp & ~4095;
                         for (int i=0; i < (1 << (12 - globals.dcache_mask_bits)); i++) {
-                            asm volatile("dc ivac, %0"::"r"(tmp));
+                            cacheLineOp<CacheOp::IVAC>(tmp);
                             tmp += 1 << globals.dcache_mask_bits;
                         }
                         asm volatile("dsb sy");
                         break;
                     case 3: // All
+#if EMU68_MMU_INTERPRETER
+                        /* Without a write back also dirty lines of Emu68 would be lost, shadow tables among them */
+                        clear_entire_dcache();
+#else
                         invalidate_entire_dcache();
+#endif
                         break;
                 }
             }
 
             if (insn_cache) {
+#if EMU68_MMU_INTERPRETER
+                const uint32_t addr = getA<uint32_t>(opcode & 7);
+
+                /* Software cache is used for code in the lowest 16MB only */
+                if (scope == 3 || addr < 0x01000000) {
+                    safeCall([]() { cache_invalidate_all(ICACHE); });
+                }
+                mmu040_code_changed(scope, addr);
+#else
                 cache_invalidate_all(ICACHE);
                 LRU_InvalidateAll();
                 __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
+#endif
             }
         }
     } else {
@@ -1302,13 +1363,14 @@ void CPUSH(uint32_t opcode)
                     case 1: // Line
                         tmp = getA<uint32_t>(opcode & 7);
                         tmp &= ~((1 << globals.dcache_mask_bits) - 1);
-                        asm volatile("dc civac, %0; dsb sy;"::"r"(tmp));
+                        cacheLineOp<CacheOp::CIVAC>(tmp);
+                        asm volatile("dsb sy");
                         break;
                     case 2: // Page
                         tmp = getA<uint32_t>(opcode & 7);
                         tmp = tmp & ~4095;
                         for (int i=0; i < (1 << (12 - globals.dcache_mask_bits)); i++) {
-                            asm volatile("dc civac, %0"::"r"(tmp));
+                            cacheLineOp<CacheOp::CIVAC>(tmp);
                             tmp += 1 << globals.dcache_mask_bits;
                         }
                         asm volatile("dsb sy");
@@ -1320,9 +1382,19 @@ void CPUSH(uint32_t opcode)
             }
 
             if (insn_cache) {
+#if EMU68_MMU_INTERPRETER
+                const uint32_t addr = getA<uint32_t>(opcode & 7);
+
+                /* Software cache is used for code in the lowest 16MB only */
+                if (scope == 3 || addr < 0x01000000) {
+                    safeCall([]() { cache_invalidate_all(ICACHE); });
+                }
+                mmu040_code_changed(scope, addr);
+#else
                 cache_invalidate_all(ICACHE);
                 LRU_InvalidateAll();
                 __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
+#endif
             }
         }
     } else {
@@ -1366,7 +1438,7 @@ void CPUSH(uint32_t opcode)
  */
 void CACHE_DMA_RANGE(uint32_t opcode)
 {
-    uint32_t opcode2 = *getPC<uint16_t*>(2);
+    uint32_t opcode2 = fetchPC<uint16_t>(2);
     const bool is_cpush = (opcode & (1 << 5)) != 0;
     const bool is_cinv = !is_cpush;
     const int nnn = opcode & 7;
@@ -1397,13 +1469,13 @@ void CACHE_DMA_RANGE(uint32_t opcode)
         /* Repeat for whole range, go line by line */
         while (base < end) {
             if (is_cinv) {
-                asm volatile("dc ivac, %0"::"r"(base));
+                cacheLineOp<CacheOp::IVAC>(base, true);
             }
             else if (no_invalidate) {
-                asm volatile("dc cvac, %0"::"r"(base));
+                cacheLineOp<CacheOp::CVAC>(base, true);
             }
             else {
-                asm volatile("dc civac, %0"::"r"(base));
+                cacheLineOp<CacheOp::CIVAC>(base, true);
             }
 
             base += 1 << globals.dcache_mask_bits;
@@ -1419,7 +1491,7 @@ template<bool RegToReg, uint8_t Reg, uint8_t Mode>
 void MOVE16(uint32_t)
 {
     if constexpr (RegToReg) {
-        uint32_t regAy = (*getPC<uint16_t*>(2) >> 12) & 7;
+        uint32_t regAy = (fetchPC<uint16_t>(2) >> 12) & 7;
         uint32_t regAyAddr = getA<uint32_t>(regAy);
         uint128_t* src;
         uint128_t* dst;
@@ -1435,7 +1507,7 @@ void MOVE16(uint32_t)
         setA<Reg, uint32_t>(getA<Reg, uint32_t>() + 16);
         setA<uint32_t>(regAy, regAyAddr + 16);
     } else {
-        uintptr_t mem = *getPC<uint32_t*>(2) & ~15;
+        uintptr_t mem = fetchPC<uint32_t>(2) & ~15;
 
         advancePC(6);
         commitPC();
@@ -1624,6 +1696,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,aligned(4096),section(".int.jumptable.f"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,aligned(4096),section(INT_JUMPTABLE("f")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::LineF

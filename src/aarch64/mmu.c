@@ -15,6 +15,7 @@
 #include "devicetree.h"
 #include "globals.h"
 #include "spinlock.h"
+#include <emu68/m68k/mmu040.h>
 
 #define DV2P(x) /* if (is_serial_up()) { x ;} */ /* x */
 #define DMAP(x) /* if (is_serial_up()) { x ;} */ /* x */
@@ -55,17 +56,19 @@ struct mmu_page
 /* The pool is taken from the top of RAM, the kernel is moved right below and has to stay 2MB aligned */
 _Static_assert((MMU_POOL_SIZE * sizeof(struct mmu_page)) % SZ_2M == 0, "MMU pool must be a multiple of 2MB");
 
-/* L1 table of the half selected by virt. TTBR may carry ASID/CnP bits, mask them off */
+extern struct mmu_page mmu_user_L1;
+extern struct mmu_page mmu_kernel_L1;
+
+/* Incremented after every change of the main map below 4GB */
+volatile uint32_t mmu_map_generation;
+
+/*
+    L1 table of the half selected by virt. This is always the main map, TTBR registers may point
+    to the shadow tables of 68040 MMU.
+*/
 static inline struct mmu_page *mmu_root(uintptr_t virt)
 {
-    uintptr_t ttbr;
- 
-    if (IS_KERNEL_VA(virt))
-        __asm__ volatile("mrs %0, TTBR1_EL1":"=r"(ttbr));
-    else
-        __asm__ volatile("mrs %0, TTBR0_EL1":"=r"(ttbr));
- 
-    return (struct mmu_page *)((ttbr & DESC_OA_MASK) + PHYS_VIRT_OFFSET);
+    return IS_KERNEL_VA(virt) ? &mmu_kernel_L1 : &mmu_user_L1;
 }
 
 /* Make table stores visible to the table walker before anything links to them */
@@ -229,9 +232,10 @@ static void replace_entry_bbm(uint64_t *entry, uint64_t new_desc)
 
 /*
     The first 4GB of user space shares its L1 entries with user 4..8GB and with the top 4GB of
-    kernel space. Collect all slots belonging to the L1 entry of virt.
+    kernel space. It is also visible at M68K_PHYS_WINDOW. Collect all slots belonging to the L1
+    entry of virt.
 */
-static int l1_slots(uintptr_t virt, uint64_t *slots[3])
+static int l1_slots(uintptr_t virt, uint64_t *slots[4])
 {
     struct mmu_page *l1 = mmu_root(virt);
     int idx = L1_IDX(virt);
@@ -243,6 +247,7 @@ static int l1_slots(uintptr_t virt, uint64_t *slots[3])
     {
         slots[n++] = &l1->mp_entries[idx + 4];
         slots[n++] = &mmu_root(~0ULL)->mp_entries[508 + idx];
+        slots[n++] = &mmu_root(~0ULL)->mp_entries[M68K_PHYS_WINDOW_L1 + idx];
     }
  
     return n;
@@ -251,7 +256,14 @@ static int l1_slots(uintptr_t virt, uint64_t *slots[3])
 /* Set an L1 descriptor together with all its aliases. With bbm, the old one is broken first */
 static void set_l1_entry(uintptr_t virt, uint64_t new_desc, int bbm)
 {
-    uint64_t *slots[3];
+    uint64_t *slots[4];
+    int kernel_idx = -1;
+
+    /* Entry of the kernel table which has copies in the shadow tables */
+    if (IS_KERNEL_VA(virt))
+        kernel_idx = L1_IDX(virt);
+    else if (L1_IDX(virt) < 4)
+        kernel_idx = M68K_PHYS_WINDOW_L1 + L1_IDX(virt);
     int n = l1_slots(virt, slots);
  
     if (bbm)
@@ -259,12 +271,16 @@ static void set_l1_entry(uintptr_t virt, uint64_t new_desc, int bbm)
         for (int i=0; i < n; i++) {
             *slots[i] = 0;
         }
+        if (kernel_idx >= 0)
+            mmu040_kernel_l1_changed(kernel_idx, 0);
         mmu_tlb_flush_all();
     }
  
     for (int i=0; i < n; i++) {
         *slots[i] = new_desc;
     }
+    if (kernel_idx >= 0)
+        mmu040_kernel_l1_changed(kernel_idx, new_desc);
  
     mmu_publish();
 }
@@ -788,6 +804,9 @@ void mmu_map(uintptr_t phys, uintptr_t virt, uintptr_t length, uint32_t attr_low
         tidy_range(virt_start, mapped);
  
     mmu_commit();
+
+    if (!IS_KERNEL_VA(virt_start))
+        mmu_map_generation++;
  
     spinlock_release(&mmu_lock);
 }
@@ -875,6 +894,9 @@ void mmu_unmap(uintptr_t virt, uintptr_t length)
     tidy_range(virt_start, length);
  
     mmu_commit();
+
+    if (!IS_KERNEL_VA(virt_start))
+        mmu_map_generation++;
  
     spinlock_release(&mmu_lock);
 }

@@ -22,7 +22,7 @@ template<unsigned reg, uint8_t InstCC>
 void DBcc(uint32_t)
 {
     uint32_t pc_continue = getPC<uint32_t>(4);
-    uint32_t pc_loop = getPC<uint32_t>(2) + *getPC<int16_t*>(2);
+    uint32_t pc_loop = getPC<uint32_t>(2) + fetchPC<int16_t>(2);
     
     if (evalCond<InstCC>()) {
         setPC(pc_continue);
@@ -331,6 +331,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,section(".int.jumptable.5"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,section(INT_JUMPTABLE("5")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::Line5

@@ -18,6 +18,7 @@
  *   initializes RP1 Cortex-M3 `PROC_PIO0` firmware mailbox, and provides `DW-AXI-DMAC` helpers
  */
 
+#include <emu68/m68k/mmu040.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -687,7 +688,7 @@ void bcm2712_v3d_init(void) {
     uint32_t cur_hz = bcm2712_vpu_get_clock_hz(0x00030002u, 5u);
 
     /* 2. Ensure PM_GRAFX_2712 (0xf5200304 = VC7 win +0x1200304) has PM_V3DRSTN (BIT(6)) deasserted */
-    const uintptr_t pm_grafx = 0xf5200304ULL;
+    const uintptr_t pm_grafx = M68K_PHYS_WINDOW + 0xf5200304ULL;
     uint32_t pm = rd32le(pm_grafx);
     if ((pm & (1u << 6)) == 0u) {
         wr32le(pm_grafx, 0x5a000000u | pm | (1u << 6));
@@ -696,8 +697,8 @@ void bcm2712_v3d_init(void) {
     }
 
     /* 3. Wake V3D 7.1 SMS (0xf2c0c800 REE_CS, 0xf2c0cc00 TEE_CS) */
-    const uintptr_t sms_ree = 0xf2c0c800ULL;
-    const uintptr_t sms_tee = 0xf2c0cc00ULL;
+    const uintptr_t sms_ree = M68K_PHYS_WINDOW + 0xf2c0c800ULL;
+    const uintptr_t sms_tee = M68K_PHYS_WINDOW + 0xf2c0cc00ULL;
     wr32le(sms_tee, (1u << 29)); /* V3D_SMS_CLEAR_POWER_OFF */
     for (int i = 0; i < 10000; i++) {
         if ((rd32le(sms_tee) & 0xFu) == 0u) break; /* V3D_SMS_IDLE */
@@ -712,7 +713,7 @@ void bcm2712_v3d_init(void) {
     dsb();
 
     /* 4. Read HUB identification registers (CORE0 probed after confirming SMS/clock) */
-    const uintptr_t hub = 0xf2c00000ULL;
+    const uintptr_t hub = M68K_PHYS_WINDOW + 0xf2c00000ULL;
     uint32_t uifcfg = rd32le(hub + 0x04u);
     uint32_t hid0   = rd32le(hub + 0x08u);
     uint32_t hid1   = rd32le(hub + 0x0cu);

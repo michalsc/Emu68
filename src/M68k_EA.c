@@ -521,7 +521,7 @@ void EMIT_LoadFromEffectiveAddress(struct TranslatorContext *ctx, uint8_t size, 
                 {
                     uint16_t *ptr = &m68k_ptr[-*ext_words] - 8;
                     for (int i=0; i < 16; i++)
-                        kprintf("%04x ", ptr[i]);
+                        kprintf("%04x ", cache_read_16(ICACHE, (uint32_t)(uintptr_t)&ptr[i]));
                     kprintf("\n");
                 }
                 break;

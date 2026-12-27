@@ -384,7 +384,7 @@ template<uint8_t Mode, uint8_t Reg>
 BitFieldOperand resolveBitField(uint32_t opcode)
 {
     BitFieldOperand op{};
-    uint16_t opcode2 = *getPC<uint16_t*>(2);
+    uint16_t opcode2 = fetchPC<uint16_t>(2);
 
     advancePC(4);   // must precede any getEA call below - it consumes further extension words
     commitPC();
@@ -419,7 +419,18 @@ BitFieldOperand resolveBitField(uint32_t opcode)
         op.ea += op.bit_pos >> 3;
         op.bit_pos &= 7;
         int total = op.bit_pos + op.width;
+#if EMU68_MMU_INTERPRETER
+        /* Next page may be not accessible, do not touch more bytes than necessary */
+        op.fetch_bytes = (total + 7) >> 3;
+        if (op.fetch_bytes == 3 || op.fetch_bytes == 5) {
+            const int first = op.fetch_bytes - 1;
+            op.raw = (first == 4) ? (uint64_t)*(uint32_t*)(uintptr_t)op.ea << 32
+                                  : (uint64_t)*(uint16_t*)(uintptr_t)op.ea << 48;
+            op.raw |= (uint64_t)*(uint8_t*)(uintptr_t)(op.ea + first) << (56 - 8 * first);
+        } else
+#else
         op.fetch_bytes = (total > 32) ? 8 : (total > 16) ? 4 : (total > 8) ? 2 : 1;
+#endif
         switch (op.fetch_bytes) {
             case 8: op.raw = *(uint64_t*)(uintptr_t)op.ea; break;
             case 4: op.raw = (uint64_t)*(uint32_t*)(uintptr_t)op.ea << 32; break;
@@ -455,6 +466,19 @@ void commitBitField(const BitFieldOperand& op, uint32_t new_field)
 
     uint64_t raw_mask = mask >> op.bit_pos;
     uint64_t merged = (op.raw & ~raw_mask) | ((new_aligned >> op.bit_pos) & raw_mask);
+#if EMU68_MMU_INTERPRETER
+    mmu040_probe_write(op.ea, op.fetch_bytes);
+    if (op.fetch_bytes == 3 || op.fetch_bytes == 5) {
+        const int first = op.fetch_bytes - 1;
+        if (first == 4) {
+            *(uint32_t*)(uintptr_t)op.ea = (uint32_t)(merged >> 32);
+        } else {
+            *(uint16_t*)(uintptr_t)op.ea = (uint16_t)(merged >> 48);
+        }
+        *(uint8_t*)(uintptr_t)(op.ea + first) = (uint8_t)(merged >> (56 - 8 * first));
+        return;
+    }
+#endif
     switch (op.fetch_bytes) {
         case 8: *(uint64_t*)(uintptr_t)op.ea = merged; break;
         case 4: *(uint32_t*)(uintptr_t)op.ea = (uint32_t)(merged >> 32); break;
@@ -766,6 +790,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,aligned(4096),section(".int.jumptable.e"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,aligned(4096),section(INT_JUMPTABLE("e")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::LineE

@@ -13,6 +13,7 @@
 #include "A64.h"
 #include "config.h"
 #include "support.h"
+#include <emu68/m68k/mmu040.h>
 #include "tlsf.h"
 #include "mmu.h"
 #include "devicetree.h"
@@ -1047,7 +1048,7 @@ void platform_post_init()
 #define AARCH 32
 #define GENMASK(h, l) ((~0 - (1 << (l)) + 1) & (~0 >> (AARCH - 1 - (h))))
 
-#define ARM_IO_BASE (uintptr_t)0xf2000000
+#define ARM_IO_BASE (uintptr_t)(M68K_PHYS_WINDOW + 0xf2000000)
 #define ARM_CSI0_BASE (ARM_IO_BASE + 0x800000)
 #define ARM_CSI0_END (ARM_CSI0_BASE + 0x7FF)
 #define ARM_CSI0_CLKGATE (ARM_IO_BASE + 0x802000) // 4 bytes
@@ -1067,7 +1068,7 @@ static void usleep(uint64_t delta)
     {
         uint32_t LO;
         uint32_t HI;
-    } *CLOCK = (volatile void *)0xf2003004;
+    } *CLOCK = (volatile void *)(M68K_PHYS_WINDOW + 0xf2003004);
 
     uint64_t hi = CLOCK->HI;
     uint64_t lo = CLOCK->LO;
@@ -1162,7 +1163,8 @@ static uintptr_t findRegisters(const char* compatible, of_node_t** node)
             // map_peripheral_ranges() leaves the identity mapping of /scb as it was
             if (addr >= addr_bus && addr - addr_bus < size && addr_virt >= 0xf0000000 && addr_virt <= 0xffffffff
                 && addr_bus != addr_virt) {
-                return addr_virt + (addr - addr_bus);
+                // The lower addresses belong to the m68k if its MMU is active
+                return M68K_PHYS_WINDOW + addr_virt + (addr - addr_bus);
             }
         }
     }

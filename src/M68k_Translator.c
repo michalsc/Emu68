@@ -20,6 +20,8 @@
 #include "disasm.h"
 #include "cache.h"
 #include "globals.h"
+#include <emu68/m68k/mmu040.h>
+#include <emu68/m68k/mmu040_report.h>
 
 #if SET_FEATURES_AT_RUNTIME
 features_t Features;
@@ -431,6 +433,499 @@ bool EMIT_ChainedExit(struct TranslatorContext *ctx, uint32_t insn_fixup, uint16
 uint16_t * m68k_entry_point;
 uint8_t host_flags;
 
+/*
+    Translation with 68040 MMU active.
+
+    An access fault takes the 68k state back to the beginning of the instruction, which is then
+    executed again by the interpreter. This is possible if the state was not changed before the
+    last access made by the instruction. The ARM code of every instruction is checked for that:
+
+    - CC, FPCR and FPSR kept in temporary registers are stored before the instruction,
+    - 68k registers changed too early are saved in a SIMD register before the instruction,
+    - if nothing helps, the instruction is left to the interpreter.
+*/
+uint32_t mmu040_jit_insn;
+static struct mmu040_insn mmu_insn[JCCB_INSN_DEPTH_MASK + 2];
+/* The first instruction was not accessible completely, the unit is good for one use only */
+static bool mmu_unit_unusable;
+
+#define ARM_68K_REGS    ((1u << REG_D0) | (1u << REG_D1) | (1u << REG_D2) | (1u << REG_D3) | \
+                         (1u << REG_D4) | (1u << REG_D5) | (1u << REG_D6) | (1u << REG_D7) | \
+                         (1u << REG_A0) | (1u << REG_A1) | (1u << REG_A2) | (1u << REG_A3) | \
+                         (1u << REG_A4) | (1u << REG_A5) | (1u << REG_A6) | (1u << REG_A7))
+
+struct CodeCheck
+{
+    uint32_t    cc_Written;     /* registers changed before the last access */
+    bool        cc_Helper;      /* memory is accessed by a helper function */
+    bool        cc_Access;      /* there is an access to 68k memory or an exception */
+    bool        cc_Bad;         /* cannot be restarted */
+};
+
+/* General purpose registers written by an ARM instruction, loads and stores excluded */
+static uint32_t ARM_WrittenRegs(uint32_t op)
+{
+    const uint32_t rd = 1u << (op & 31);
+
+    /* Data processing - immediate */
+    if ((op & 0x1c000000) == 0x10000000)
+        return rd;
+
+    /* Branches and system: MRS */
+    if ((op & 0x1c000000) == 0x14000000)
+        return ((op & 0xfff00000) == 0xd5300000) ? rd : 0;
+
+    /* Data processing - register. Conditional compare has no destination */
+    if ((op & 0x0e000000) == 0x0a000000)
+        return ((op & 0x1fe00000) == 0x1a400000) ? 0 : rd;
+
+    /* SIMD and FPU: only moves and conversions to general purpose registers */
+    if ((op & 0xbfe0fc00) == 0x0e003c00 || (op & 0xbfe0fc00) == 0x0e002c00)
+        return rd;
+    if ((op & 0x7f20fc00) == 0x1e200000 || (op & 0x7f200000) == 0x1e000000)
+    {
+        const uint32_t opcode = (op >> 16) & 7;
+        return (opcode == 2 || opcode == 3 || opcode == 7) ? 0 : rd;
+    }
+
+    return 0;
+}
+
+static void CheckCode(const uint32_t *start, const uint32_t *end, const uint32_t *exit_start, uint32_t ctx_regs, struct CodeCheck *cc)
+{
+    uint32_t written = 0;
+    bool state_written = false;
+    bool load = false;
+    bool store_after_load = false;
+
+    cc->cc_Written = 0;
+    cc->cc_Helper = false;
+    cc->cc_Access = false;
+    cc->cc_Bad = false;
+
+    for (const uint32_t *p = start; p < end; p++)
+    {
+        const uint32_t op = LE32(*p);
+        bool access = false;
+        bool is_store = false;
+        bool exclusive = false;
+        uint32_t regs = 0;
+
+        if ((op & 0x0a000000) == 0x08000000)
+        {
+            /* Loads and stores */
+            const uint32_t rn = (op >> 5) & 31;
+            const bool simd = (op & (1 << 26)) != 0;
+            const bool literal = (op & 0x3b000000) == 0x18000000;
+
+            exclusive = (op & 0x3f000000) == 0x08000000;
+            access = !literal && rn != 31 && (ctx_regs & (1u << rn)) == 0;
+
+            if (literal)
+            {
+                if (!simd) regs |= 1u << (op & 31);
+            }
+            else if (exclusive)
+            {
+                is_store = (op & (1 << 22)) == 0;
+                regs |= is_store ? 1u << ((op >> 16) & 31) : 1u << (op & 31);
+            }
+            else if ((op & 0x3a000000) == 0x28000000)
+            {
+                /* Pairs */
+                is_store = (op & (1 << 22)) == 0;
+                if (!simd && !is_store) regs |= (1u << (op & 31)) | (1u << ((op >> 10) & 31));
+                if (op & (1 << 23)) regs |= 1u << rn;
+            }
+            else if ((op & 0x3a000000) == 0x38000000)
+            {
+                /* Single registers */
+                is_store = simd ? (op & (1 << 22)) == 0 : ((op >> 22) & 3) == 0;
+                if (!simd && !is_store) regs |= 1u << (op & 31);
+                if ((op & 0x01200400) == 0x00000400) regs |= 1u << rn;
+            }
+            else
+            {
+                /* SIMD structures, not used by the translator */
+                cc->cc_Bad = true;
+            }
+        }
+        else if ((op & 0xffe0001f) == 0xd4000001)
+        {
+            /* SVC: the exception restarts the instruction */
+            access = ((op >> 5) & 0xffff) >= MMU040_SVC_RESTART;
+        }
+        else if ((op & 0xfffffc1f) == 0xd63f0000)
+        {
+            /* Helper function, it may load or store */
+            access = true;
+            cc->cc_Helper = true;
+        }
+        else if ((op & 0x7c000000) == 0x14000000 || (op & 0xff000000) == 0x54000000 || (op & 0x7c000000) == 0x34000000)
+        {
+            /* Branch backwards within the instruction. Loops of exclusive accesses are fine */
+            int32_t distance;
+
+            if ((op & 0x7c000000) == 0x14000000)
+                distance = (int32_t)(op << 6) >> 6;
+            else if ((op & 0x7e000000) == 0x36000000)
+                distance = (int32_t)(op << 13) >> 18;
+            else
+                distance = (int32_t)(op << 8) >> 13;
+
+            if (distance < 0 && p + distance >= start && cc->cc_Access)
+            {
+                bool locked = false;
+                for (const uint32_t *q = p + distance; q < p; q++)
+                    if ((LE32(*q) & 0x3f000000) == 0x08000000)
+                        locked = true;
+                if (!locked)
+                    cc->cc_Bad = true;
+            }
+        }
+        else
+        {
+            regs = ARM_WrittenRegs(op);
+
+            /* Insertion into v19-v21, where SR, FPSR, stack pointers and other registers are */
+            if ((op & 0xffe08400) == 0x4e000400 && ((op >> 11) & 15) == 3 && (op & 31) >= 19 && (op & 31) <= 21)
+                state_written = true;
+            if ((op & 0xffe08400) == 0x6e000400 && (op & 31) >= 19 && (op & 31) <= 21)
+                state_written = true;
+        }
+
+        if (access)
+        {
+            cc->cc_Access = true;
+            cc->cc_Written |= written;
+
+            if (state_written)
+                cc->cc_Bad = true;
+
+            /* Something read by this instruction could have been changed by it already */
+            if (store_after_load)
+                cc->cc_Bad = true;
+
+            /* Exit code is moved to another place, an access from there would not be recognized */
+            if (exit_start != NULL && p >= exit_start && (op & 0xffe0001f) != 0xd4000001)
+                cc->cc_Bad = true;
+
+            if (is_store && load && !exclusive)
+                store_after_load = true;
+            else if (!is_store)
+                load = true;
+        }
+
+        ctx_regs &= ~regs;
+        written |= regs;
+
+        /* mov xN, v20.d[1] - pointer to the CPU context */
+        if ((op & 0xffffffe0) == 0x4e183e80)
+            ctx_regs |= 1u << (op & 31);
+
+        /* Chain slot follows: adr x12, #8; ret */
+        if (op == 0xd65f03c0 && p > start && (LE32(p[-1]) & 0x9f00001f) == 0x1000000c)
+            p += sizeof(HostChainSlot) / 4;
+    }
+}
+
+/* Registers loaded by MOVEM can be loaded once more, unless they are used to compute the address */
+static uint32_t MovemReloadable(uint16_t opcode, uint16_t *ptr)
+{
+    static const uint8_t arm_reg[16] = {
+        REG_D0, REG_D1, REG_D2, REG_D3, REG_D4, REG_D5, REG_D6, REG_D7,
+        REG_A0, REG_A1, REG_A2, REG_A3, REG_A4, REG_A5, REG_A6, REG_A7
+    };
+    uint32_t mask = 0;
+
+    if ((opcode & 0xff80) != 0x4c80)
+        return 0;
+
+    const uint16_t list = cache_read_16(ICACHE, (uint32_t)(uintptr_t)(ptr + 1));
+    const uint32_t mode = (opcode >> 3) & 7;
+
+    for (int i = 0; i < 16; i++)
+        if (list & (1 << i))
+            mask |= 1u << arm_reg[i];
+
+    if (mode >= 2 && mode <= 6)
+        mask &= ~(1u << arm_reg[8 + (opcode & 7)]);
+
+    if (mode == 6 || (opcode & 0x3f) == 0x3b)
+        mask &= ~(1u << arm_reg[cache_read_16(ICACHE, (uint32_t)(uintptr_t)(ptr + 2)) >> 12]);
+
+    return mask;
+}
+
+/* Instructions which change the address space, control registers or always end up with an exception */
+static bool NeedsInterpreter(uint16_t opcode)
+{
+    switch (opcode)
+    {
+        case 0x007c: case 0x027c: case 0x0a7c:              /* ORI, ANDI, EORI to SR */
+        case 0x0cfc: case 0x0efc:                           /* CAS2 */
+        case 0x4afc:                                        /* ILLEGAL */
+        case 0x4e70: case 0x4e72: case 0x4e73: case 0x4e77: /* RESET, STOP, RTE, RTR */
+        case 0x4e7a: case 0x4e7b:                           /* MOVEC */
+            return true;
+    }
+
+    return (opcode & 0xffc0) == 0x46c0 ||                   /* MOVE to SR */
+           (opcode & 0xfff0) == 0x4e40 ||                   /* TRAP */
+           ((opcode & 0xff00) == 0x0e00 && (opcode & 0x00c0) != 0x00c0) || /* MOVES */
+           (opcode & 0xf000) == 0xa000 ||                   /* Line A */
+           (opcode & 0xff00) == 0xf400 ||                   /* CINV, CPUSH */
+           (opcode & 0xff00) == 0xf500 ||                   /* PFLUSH, PTEST */
+           (opcode & 0xff80) == 0xf300;                     /* FSAVE, FRESTORE */
+}
+
+/* Leave the unit and execute the next instruction in the interpreter */
+static void EMIT_InterpretNext(struct TranslatorContext *ctx)
+{
+    EMIT_SyncContext(ctx, 0);
+
+    EMIT(ctx,
+        mov_simd_to_reg(0, CTX_POINTER),
+        mov_immed_u16(1, 1, 0),
+        str_offset(0, 1, __builtin_offsetof(struct M68KState, MMU_STEP)),
+        bx_lr(),
+        INSN_TO_LE(MARKER_STOP)
+    );
+}
+
+/*
+    Translate one instruction. Returns 0 if the unit has to end before this instruction. This is
+    never the case for the first one.
+*/
+static uint32_t EmitINSN_MMU(struct TranslatorContext *ctx)
+{
+    uint16_t * const m68k_ptr = ctx->tc_M68kCodePtr;
+    uint32_t * const code_ptr = ctx->tc_CodePtr;
+    const uint8_t saved_host_flags = host_flags;
+    const uint8_t saved_Load96 = reg_Load96;
+    const uint8_t saved_Save96 = reg_Save96;
+    const int32_t saved_pc_rel = _pc_rel;
+    const uint32_t saved_FPIAR = val_FPIAR;
+    const uint16_t saved_depth = ReturnStackDepth;
+    uint16_t *saved_stack[RTSTACK_SIZE];
+    struct RAState saved_ra;
+    uint32_t save_mask = 0;
+    bool sync_state = false;
+    uint32_t count = 0;
+
+    struct mmu040_insn *insn = &mmu_insn[mmu040_jit_insn];
+
+    /* No more space in the record, happens only if instructions do not count */
+    if (mmu040_jit_insn >= sizeof(mmu_insn) / sizeof(mmu_insn[0]))
+        return 0;
+
+    insn->host_offset = ctx->tc_CodePtr - ctx->tc_CodeStart;
+    insn->m68k = (uint32_t)(uintptr_t)m68k_ptr;
+    insn->fpiar = val_FPIAR;
+    insn->insn_count = insn_count;
+    for (int i = 0; i < 4; i++)
+        insn->saved[i] = 0xff;
+    insn->reg_cc = insn->reg_fpcr = insn->reg_fpsr = 0xff;
+
+    mmu040_jit_fetch_failed = 0;
+    mmu040_jit_fetch_base = (uint32_t)(uintptr_t)m68k_ptr;
+
+    const uint16_t opcode = ((uintptr_t)m68k_ptr & 1) ? 0 : cache_read_16(ICACHE, (uint32_t)(uintptr_t)m68k_ptr);
+    bool interpret = mmu040_jit_fetch_failed || ((uintptr_t)m68k_ptr & 1) || NeedsInterpreter(opcode);
+
+#if EMU68_MMU040_REPORT
+    /* ADDQ.W and SUBQ.W #1,274(A6), see struct mmu040_report */
+    if (!interpret && (opcode == 0x526e || opcode == 0x536e) && cache_read_16(ICACHE, (uint32_t)(uintptr_t)(m68k_ptr + 1)) == 274)
+        interpret = true;
+#endif
+
+    if (!interpret)
+    {
+        RA_SaveAllocator(&saved_ra);
+        for (int i = 0; i < saved_depth; i++)
+            saved_stack[i] = ReturnStack[i];
+
+        const uint32_t reloadable = MovemReloadable(opcode, m68k_ptr);
+        uint32_t dirty_regs = 0;
+
+        if (saved_ra.reg_CC != 0xff && saved_ra.mod_CC)
+            dirty_regs |= 1u << (insn->reg_cc = saved_ra.reg_CC);
+        if (saved_ra.reg_FPCR != 0xff && saved_ra.mod_FPCR)
+            dirty_regs |= 1u << (insn->reg_fpcr = saved_ra.reg_FPCR);
+        if (saved_ra.reg_FPSR != 0xff && saved_ra.mod_FPSR)
+            dirty_regs |= 1u << (insn->reg_fpsr = saved_ra.reg_FPSR);
+
+        for (int attempt = 0; ; attempt++)
+        {
+            struct CodeCheck check;
+            uint32_t *exit_start = NULL;
+            uint32_t *end;
+
+            if (sync_state)
+            {
+                RA_SyncState(ctx);
+                insn->reg_cc = insn->reg_fpcr = insn->reg_fpsr = 0xff;
+            }
+
+            /* Copy the registers which are changed too early */
+            for (int r = 0, lane = 0; r < 32; r++)
+            {
+                if (save_mask & (1u << r))
+                {
+                    EMIT(ctx, mov_reg_to_simd(MMU040_SAVE_VN, TS_S, lane, r));
+                    insn->saved[lane++] = r;
+                }
+            }
+
+            const uint8_t cpuctx = RA_TryCTX(ctx);
+            uint32_t * const body = ctx->tc_CodePtr;
+
+            count = EmitINSN(ctx);
+
+            /*
+                Some part of this instruction is not accessible? Reads behind its end are made only
+                to look for optimizations.
+            */
+            if (mmu040_jit_fetch_failed)
+            {
+                const uint32_t length = 2 * M68K_GetINSNLength(m68k_ptr);
+
+                if (mmu040_jit_fetch_addr - (uint32_t)(uintptr_t)m68k_ptr < length)
+                    interpret = true;
+            }
+
+            /* Data which the emitters leave behind the code */
+            end = ctx->tc_CodePtr;
+            if (end[-1] == INSN_TO_LE(MARKER_EXIT_BLOCK))
+            {
+                end -= 5;
+                exit_start = end - end[2];
+            }
+            else if (end[-1] == INSN_TO_LE(MARKER_DOUBLE_EXIT))
+            {
+                end -= 7;
+                exit_start = end - end[4];
+            }
+            else if (end[-1] == INSN_TO_LE(0xfffffffe))
+            {
+                end -= 3 + end[-3];
+            }
+            else if ((LE32(end[-1]) & 0xfffffff0) == 0xfffffff0)
+            {
+                end--;
+            }
+
+            CheckCode(body, end, exit_start, cpuctx < 32 ? 1u << cpuctx : 0, &check);
+
+            const uint32_t needed = check.cc_Written & ARM_68K_REGS & ~reloadable;
+
+            /*
+                State which was not stored is taken from temporary registers, if they still have it
+                at the last access. Helper functions can use these registers for something else.
+            */
+            const bool need_sync = check.cc_Access && RA_WasDirty(&saved_ra) &&
+                (check.cc_Helper || (check.cc_Written & dirty_regs) != 0);
+
+            if (check.cc_Bad || __builtin_popcount(needed | save_mask) > 4)
+                interpret = true;
+
+            if (interpret || ((needed & ~save_mask) == 0 && (!need_sync || sync_state)))
+                break;
+
+            /* Four registers and the state can be added one after another, it has to end some time */
+            if (attempt > 6)
+            {
+                interpret = true;
+                break;
+            }
+
+            save_mask |= needed;
+            sync_state |= need_sync;
+
+            /* Take everything back and try again */
+            ctx->tc_CodePtr = code_ptr;
+            ctx->tc_M68kCodePtr = m68k_ptr;
+            RA_RestoreAllocator(&saved_ra);
+            _pc_rel = saved_pc_rel;
+            host_flags = saved_host_flags;
+            val_FPIAR = saved_FPIAR;
+            reg_Load96 = saved_Load96;
+            reg_Save96 = saved_Save96;
+            ReturnStackDepth = saved_depth;
+            for (int i = 0; i < saved_depth; i++)
+                ReturnStack[i] = saved_stack[i];
+            mmu040_jit_fetch_failed = 0;
+        }
+
+        if (interpret)
+        {
+            ctx->tc_CodePtr = code_ptr;
+            RA_RestoreAllocator(&saved_ra);
+            _pc_rel = saved_pc_rel;
+            val_FPIAR = saved_FPIAR;
+            reg_Load96 = saved_Load96;
+            reg_Save96 = saved_Save96;
+            ReturnStackDepth = saved_depth;
+        }
+    }
+
+    if (interpret)
+    {
+        ctx->tc_M68kCodePtr = m68k_ptr;
+        host_flags = 0;
+
+        /* Not accessible now, but this can change. End the unit here, or do not keep it */
+        if (mmu040_jit_fetch_failed && mmu040_jit_fetch_addr - (uint32_t)(uintptr_t)m68k_ptr < 24)
+        {
+            if (mmu040_jit_insn != 0)
+                return 0;
+            mmu_unit_unusable = true;
+        }
+
+        for (int i = 0; i < 4; i++)
+            insn->saved[i] = 0xff;
+        insn->reg_cc = insn->reg_fpcr = insn->reg_fpsr = 0xff;
+
+        EMIT_InterpretNext(ctx);
+        count = 1;
+    }
+
+    mmu040_jit_insn++;
+
+    return count;
+}
+
+/* Put the record behind the marker at the end of translated code. Returns its length in bytes */
+static uint32_t M68K_PutRecord(struct TranslatorContext *ctx, bool super)
+{
+    struct mmu040_record *rec = (struct mmu040_record *)ctx->tc_CodePtr;
+    const uint32_t length = sizeof(struct mmu040_record) + mmu040_jit_insn * sizeof(struct mmu040_insn);
+
+    m68k_low = (uint16_t *)(uintptr_t)mmu040_jit_span[0].low;
+    m68k_high = (uint16_t *)(uintptr_t)mmu040_jit_span[0].high;
+
+    rec->magic[0] = MMU040_RECORD_MAGIC0;
+    rec->magic[1] = MMU040_RECORD_MAGIC1;
+    rec->code_words = ctx->tc_CodePtr - ctx->tc_CodeStart;
+    rec->count = mmu040_jit_insn;
+    rec->code_epoch = mmu040_code_epoch;
+    rec->spans = mmu_unit_unusable ? 0 : mmu040_jit_spans;
+
+    for (uint32_t i = 0; i < mmu040_jit_spans; i++)
+    {
+        struct mmu040_span *span = &rec->span[i];
+
+        *span = mmu040_jit_span[i];
+        mmu040_jit_translate(span->low, super, &span->phys);
+        span->generation = mmu040_mark_code_page(span->low, super, span->phys);
+    }
+
+    for (uint32_t i = 0; i < mmu040_jit_insn; i++)
+        rec->insn[i] = mmu_insn[i];
+
+    return length;
+}
+
 struct DisasmOut {
     uint16_t *do_M68kAddr;
     uint32_t *do_ArmAddr;
@@ -515,8 +1010,16 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
     m68k_low = ctx->tc_M68kCodePtr;
     m68k_high = ctx->tc_M68kCodePtr + 2;
 
+    /* Next page may be not accessible, take only the words which were really used */
+    if (mmu040_active)
+        m68k_high = m68k_low;
+
+    /* Space for the record of the unit */
+    const intptr_t scratch_reserve = (JIT_SCRATCH_RESERVE + (mmu040_active ? sizeof(mmu_insn) : 0)) / 4;
+    mmu040_jit_insn = 0;
+
     while (break_loop == FALSE && soft_break == FALSE && insn_count < var_EMU68_M68K_INSN_DEPTH &&
-           (intptr_t)(ctx->tc_CodeEnd - ctx->tc_CodePtr) - (intptr_t)pending_exit_words > JIT_SCRATCH_RESERVE / 4)
+           (intptr_t)(ctx->tc_CodeEnd - ctx->tc_CodePtr) - (intptr_t)pending_exit_words > scratch_reserve)
     {
         uint16_t insn_consumed;
         uint16_t * const in_code = ctx->tc_M68kCodePtr;
@@ -548,7 +1051,16 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
         local_state[insn_count].mls_M68kPtr = ctx->tc_M68kCodePtr;
         local_state[insn_count].mls_PCRel = _pc_rel;
 
-        insn_consumed = EmitINSN(ctx);
+        if (unlikely(mmu040_active))
+        {
+            insn_consumed = EmitINSN_MMU(ctx);
+
+            /* The instruction could not be translated here, end the unit in front of it */
+            if (insn_consumed == 0)
+                break;
+        }
+        else
+            insn_consumed = EmitINSN(ctx);
 
         if (ctx->tc_M68kCodePtr < m68k_low)
             m68k_low = ctx->tc_M68kCodePtr;
@@ -666,6 +1178,13 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
             epilogue_size += distance;
         }
 
+        /* With 68040 MMU active the number of pages is limited, and all of them have to be accessible */
+        if (unlikely(mmu040_active) &&
+            !mmu040_jit_page_known((uint32_t)(uintptr_t)ctx->tc_M68kCodePtr))
+        {
+            soft_break = TRUE;
+        }
+
         if (disasm) {
             disasm_ptr->do_M68kAddr = in_code;
             disasm_ptr->do_ArmAddr = out_code;
@@ -708,7 +1227,7 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
     }
 
     /* Translation was cut short by the scratch reserve? Let the caller grow the buffer for next time */
-    if ((intptr_t)(ctx->tc_CodeEnd - ctx->tc_CodePtr) - (intptr_t)pending_exit_words <= JIT_SCRATCH_RESERVE / 4)
+    if ((intptr_t)(ctx->tc_CodeEnd - ctx->tc_CodePtr) - (intptr_t)pending_exit_words <= scratch_reserve)
         jit_scratch_exhausted = 1;
 
     if (ctx->tc_OrigM68kCodePtr != ctx->tc_M68kCodePtr) inner_loop = FALSE;
@@ -1073,6 +1592,183 @@ struct M68KTranslationUnit *M68K_VerifyUnitCRC32(struct M68KTranslationUnit *uni
     return unit;
 }
 
+/* Remove all translation units. The context has to be saved */
+void M68K_FlushAllUnits(void)
+{
+    struct Node *n;
+
+    while ((n = REMHEAD(&LRU)))
+    {
+        struct M68KTranslationUnit *unit = (void *)((char *)n - __builtin_offsetof(struct M68KTranslationUnit, mt_LRUNode));
+
+        REMOVE(&unit->mt_HashNode);
+        tlsf_free(jit_tlsf, unit);
+        __m68k_state->JIT_UNIT_COUNT--;
+    }
+
+    __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+    __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
+    LRU_InvalidateAll();
+}
+
+/* Checksum of 68k code read through the 68040 MMU */
+static uint32_t M68K_CodeCRC32_MMU(uint32_t crc, uint32_t low, uint32_t high)
+{
+    uint32_t addr = low;
+
+    while (addr < high)
+    {
+        const uint32_t left_in_page = 4096 - (addr & 0xfff);
+        uint32_t length = high - addr;
+        const uint8_t *host = mmu040_jit_host(addr);
+
+        if (length > left_in_page)
+            length = left_in_page;
+
+        if (host != NULL)
+        {
+            uint32_t n = length;
+
+            for (; n >= 8; n -= 8, host += 8)
+                __asm__ volatile("crc32cx %w0, %w0, %1":"+r"(crc):"r"(*(const uint64_t *)host));
+            for (; n != 0; n -= 2, host += 2)
+                __asm__ volatile("crc32ch %w0, %w0, %w1":"+r"(crc):"r"(*(const uint16_t *)host));
+        }
+        else
+        {
+            for (uint32_t i = 0; i < length; i += 2)
+                __asm__ volatile("crc32ch %w0, %w0, %w1":"+r"(crc):"r"(mmu040_jit_read16(addr + i)));
+        }
+
+        addr += length;
+    }
+
+    return crc;
+}
+
+/*
+    Find a unit for given address, with bit 0 set for supervisor mode. More than one unit can exist
+    for one logical address, if it was mapped to different pages. A unit can be used if it was made
+    from the physical pages which are seen now, and if the code there has not changed.
+*/
+struct M68KTranslationUnit *M68K_FindUnitMMU(uint32_t key)
+{
+    /* Units for the same address which are kept, one for each different code found there */
+    enum { MAX_TWINS = 16 };
+
+    struct Node *n;
+    struct Node *next;
+    struct List *bucket = &ICache[(key >> EMU68_HASHSHIFT) & EMU68_HASHMASK];
+    struct M68KTranslationUnit *twin[MAX_TWINS];
+    struct M68KTranslationUnit *found = NULL;
+    const bool super = (key & 1) != 0;
+    uint32_t phys[MMU040_SPANS];
+    int twins = 0;
+
+    /* The best case: a unit made from the pages which are seen now */
+    for (n = bucket->lh_Head.ln_Next; n->ln_Next != NULL; n = next)
+    {
+        struct M68KTranslationUnit *unit = (struct M68KTranslationUnit *)n;
+        next = n->ln_Next;
+
+        REPORT(mmu040_report.visited++);
+
+        if (unit->mt_M68kAddress != key)
+            continue;
+
+        struct mmu040_record *rec = (struct mmu040_record *)&unit->mt_HostCode[unit->mt_HostInsnCnt + 1];
+
+        if (twins < MAX_TWINS && rec->spans != 0 &&
+            unit->mt_JIT_CONTROL == __m68k_state->JIT_CONTROL && unit->mt_JIT_CONTROL2 == __m68k_state->JIT_CONTROL2)
+        {
+            bool same = rec->code_epoch == mmu040_code_epoch;
+
+            for (uint32_t i = 0; i < rec->spans && same; i++)
+                same = mmu040_jit_translate(rec->span[i].low, super, &phys[i]) && phys[i] == rec->span[i].phys &&
+                       rec->span[i].generation == mmu040_code_generation(phys[i]);
+
+            if (same)
+            {
+                found = unit;
+                break;
+            }
+
+            twin[twins++] = unit;
+            continue;
+        }
+
+        /* Other settings of the JIT, or too many different units */
+        REMOVE(&unit->mt_LRUNode);
+        REMOVE(&unit->mt_HashNode);
+        tlsf_free(jit_tlsf, unit);
+        __m68k_state->JIT_UNIT_COUNT--;
+        __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+        LRU_InvalidateByM68kAddress(key);
+        mmu040_units_removed();
+    }
+
+    /*
+        Otherwise compare the code. The same program or library can be seen in another physical page
+        in every process, and a page can be loaded again. The unit depends on the logical address
+        and on the code only, so it can be used for the new page as well.
+    */
+    for (int i = 0; i < twins && found == NULL; i++)
+    {
+        struct M68KTranslationUnit *unit = twin[i];
+        const struct mmu040_record *rec = (struct mmu040_record *)&unit->mt_HostCode[unit->mt_HostInsnCnt + 1];
+        bool accessible = true;
+        uint32_t crc = 0;
+
+        for (uint32_t s = 0; s < rec->spans && accessible; s++)
+            accessible = mmu040_jit_translate(rec->span[s].low, super, &phys[s]);
+
+        if (!accessible)
+            continue;
+
+        REPORT(mmu040_report.checked++);
+        for (uint32_t s = 0; s < rec->spans; s++)
+            crc = M68K_CodeCRC32_MMU(crc, rec->span[s].low, rec->span[s].high);
+
+        if (crc == unit->mt_CRC32)
+        {
+            REPORT(mmu040_report.adopted++);
+            found = unit;
+        }
+    }
+
+    if (found == NULL)
+    {
+        REPORT(if (twins) mmu040_report.twins++);
+        return NULL;
+    }
+
+    struct mmu040_record *rec = (struct mmu040_record *)&found->mt_HostCode[found->mt_HostInsnCnt + 1];
+
+    rec->code_epoch = mmu040_code_epoch;
+    for (uint32_t i = 0; i < rec->spans; i++)
+    {
+        rec->span[i].phys = phys[i];
+        rec->span[i].generation = mmu040_mark_code_page(rec->span[i].low, super, phys[i]);
+    }
+
+    if (bucket->lh_Head.ln_Next != &found->mt_HashNode)
+    {
+        REMOVE(&found->mt_HashNode);
+        ADDHEAD(bucket, &found->mt_HashNode);
+    }
+
+    /* The list tells which units to remove first. It does not have to be exact, but it is slow */
+    static uint32_t counter;
+
+    if ((counter++ & 7) == 0)
+    {
+        REMOVE(&found->mt_LRUNode);
+        ADDHEAD(&LRU, &found->mt_LRUNode);
+    }
+
+    return found;
+}
+
 /* Create translation unit of specified size, evict least recently used units if necessary */
 static struct M68KTranslationUnit *M68k_AllocUnit(uint64_t initial_alloc)
 {
@@ -1105,6 +1801,7 @@ static struct M68KTranslationUnit *M68k_AllocUnit(uint64_t initial_alloc)
                 // Fush the unit from LRU cache in case it was there
                 struct M68KTranslationUnit *u = ptr;
                 LRU_InvalidateByM68kAddress(u->mt_M68kAddress);
+                REPORT(mmu040_report.evicted++);
 
                 if (globalDebug() > 0)
                 {    
@@ -1155,8 +1852,19 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
     ctx.tc_CodeEnd = (uint32_t *)((uintptr_t)jit_scratch + jit_scratch_size);
     ctx.tc_M68kCodeStart = m68kcodeptr;
 
+    /* With 68040 MMU active the code is read through the translation tables */
+    const bool mmu = mmu040_active != 0;
+    const bool super = mmu && mmu040_shadow_is_super();
+    mmu040_jit_fetch_base = (uint32_t)(uintptr_t)m68kcodeptr;
+    mmu040_jit_spans = 0;
+    mmu_unit_unusable = false;
+    mmu040_jit_fetch = mmu;
+
     uintptr_t line_length = M68K_Translate(&ctx);
     uintptr_t arm_insn_count = line_length/4 - 1;
+
+    if (mmu)
+        line_length += M68K_PutRecord(&ctx, super);
 
     /* Allocate the translation unit with exact size and move the code there */
     uintptr_t unit_length = (line_length + 63 + sizeof(struct M68KTranslationUnit)) & ~63;
@@ -1193,11 +1901,22 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
     unit->mt_HostInsnCnt = arm_insn_count;
     unit->mt_UseCount = 0;
     unit->mt_FetchCount = 0;
-    unit->mt_M68kAddress = (uint32_t)(uintptr_t)orig_m68kcodeptr;
+    unit->mt_M68kAddress = (uint32_t)(uintptr_t)orig_m68kcodeptr | (super ? 1 : 0);
     unit->mt_M68kLow = (uint32_t)(uintptr_t)m68k_low;
     unit->mt_M68kHigh = (uint32_t)(uintptr_t)m68k_high;
-    unit->mt_Fingerprint = cache_read_32(ICACHE, unit->mt_M68kAddress) ^ cache_read_32(ICACHE, unit->mt_M68kAddress + 4);
-    unit->mt_CRC32 = CalcCRC32(m68k_low, m68k_high);
+    if (unlikely(mmu))
+    {
+        unit->mt_Fingerprint = 0;
+        mmu040_jit_fetch = 0;
+        unit->mt_CRC32 = 0;
+        for (uint32_t i = 0; i < mmu040_jit_spans; i++)
+            unit->mt_CRC32 = M68K_CodeCRC32_MMU(unit->mt_CRC32, mmu040_jit_span[i].low, mmu040_jit_span[i].high);
+    }
+    else
+    {
+        unit->mt_Fingerprint = cache_read_32(ICACHE, unit->mt_M68kAddress) ^ cache_read_32(ICACHE, unit->mt_M68kAddress + 4);
+        unit->mt_CRC32 = CalcCRC32(m68k_low, m68k_high);
+    }
     unit->mt_PrologueSize = prologue_size;
     unit->mt_EpilogueSize = epilogue_size;
     unit->mt_Conditionals = conditionals_count;

@@ -15,6 +15,7 @@
 #include <emu68/m68k/interpreter>
 
 #include "RegisterMapping.h"
+#include <emu68/m68k/mmu040_report.h>
 
 #define _REGLOCK_H
 extern "C" {
@@ -212,7 +213,26 @@ void raiseException(uint32_t exception, ExceptionFrameFormat format, uint32_t ea
     uint32_t origSR = SR;
     uint32_t stack_frame_size = 0;
 
-    #if 1
+    #if EMU68_MMU_INTERPRETER
+    /* From now on this is exception processing. Stores to the stack cannot be skipped */
+    mmu040_writeback_allowed = 0;
+    mmu040_locked = 0;
+    mmu040_exception_taken = 1;
+    #if EMU68_MMU040_REPORT
+    if (exception != VECTOR_PRIVILEGE_VIOLATION && !(exception >= 0x60 && exception < 0x80)) {
+        auto& e = mmu040_report.exc[mmu040_report.exc_idx % MMU040_REPORT_EXC];
+        e.pc = PC;
+        e.vector = exception;
+        mmu040_report.exc_idx = mmu040_report.exc_idx + 1;
+
+        const uint32_t vector = exception & 0xfff;
+        if (mmu040_report.trap_vector == 0 && (vector == VECTOR_ADDRESS_ERROR || vector == VECTOR_ILLEGAL_INSTRUCTION)) {
+            mmu040_report.trap_pc = PC;
+            mmu040_report.trap_vector = vector;
+        }
+    }
+    #endif
+    #else
     if (exception != VECTOR_PRIVILEGE_VIOLATION && exception != VECTOR_TRACE) {
         bug("[INT] raiseException(%x, %d, %08x, %08x) called from %p\n", exception, format, ea, pc, __builtin_return_address(0));
 
@@ -245,6 +265,11 @@ void raiseException(uint32_t exception, ExceptionFrameFormat format, uint32_t ea
         A7 -= stack_frame_size;
     }
 
+    #if EMU68_MMU_INTERPRETER
+    /* The frame goes to supervisor space */
+    mmu040_shadow_switch(true);
+    #endif
+
     /* Push the exception frame */
     void* sp = (void*)(uintptr_t)A7;
 
@@ -271,6 +296,18 @@ void raiseException(uint32_t exception, ExceptionFrameFormat format, uint32_t ea
     PC = *(uint32_t*)(uintptr_t)vbr;
 }
 
+#if EMU68_MMU_INTERPRETER
+#define M68K_RaiseTraceException        M68K_MMU_RaiseTraceException
+#define M68K_RaiseUnalignedPCException  M68K_MMU_RaiseUnalignedPCException
+
+/* Same as the end of ProcessIRQ() */
+extern "C" void M68K_MMU_RaiseInterrupt(uint32_t level)
+{
+    raiseException(0x60 + (level << 2), ExceptionFrameFormat::FORMAT_0, 0, 0);
+    SR = (SR & ~SR_IPL) | ((level & 7) << SRB_IPL);
+}
+#endif
+
 extern "C" void M68K_RaiseTraceException(uint32_t address)
 {
     raiseException(VECTOR_TRACE, ExceptionFrameFormat::FORMAT_2, address, 0);
@@ -278,7 +315,11 @@ extern "C" void M68K_RaiseTraceException(uint32_t address)
 
 extern "C" void M68K_RaiseUnalignedPCException()
 {
+    #if EMU68_MMU_INTERPRETER
+    raiseException(VECTOR_ADDRESS_ERROR, ExceptionFrameFormat::FORMAT_2, PC, 0);
+    #else
     raiseException(VECTOR_ADDRESS_ERROR, ExceptionFrameFormat::FORMAT_2, getCTX()->PC, 0);
+    #endif
 }
 
 void ILLEGAL(uint32_t opcode)
@@ -335,7 +376,7 @@ Type loadFromEA_Mod4(uint32_t, uint32_t reg)
 template<class Type>
 Type loadFromEA_Mod5(uint32_t, uint32_t reg)
 {
-    uint32_t addr = getA<uint32_t>(reg) + *(int16_t*)(uintptr_t)PC;
+    uint32_t addr = getA<uint32_t>(reg) + fetchPC<int16_t>();
     PC += 2;
 
     return *(Type*)(uintptr_t)addr;
@@ -344,7 +385,7 @@ Type loadFromEA_Mod5(uint32_t, uint32_t reg)
 template<class Type>
 Type loadFromEA_EXT(uint32_t base)
 {
-    uint16_t ext_word = *(uint16_t*)(uintptr_t)PC;
+    uint16_t ext_word = fetchPC<uint16_t>();
     uint32_t scale = 1 << ((ext_word & M68K_EA_SCALE) >> 9);
     uint32_t index_reg = (ext_word & M68K_EA_REG) >> 12;
 
@@ -362,11 +403,11 @@ Type loadFromEA_EXT(uint32_t base)
 
         switch (ext_word & M68K_EA_BD_SIZE) {
             case M68K_EA_BD_SIZE_WORD:
-                base_displacement = *(int16_t*)(uintptr_t)PC;
+                base_displacement = fetchPC<int16_t>();
                 PC += 2;
                 break;
             case M68K_EA_BD_SIZE_LONG:
-                base_displacement = *(uint32_t*)(uintptr_t)PC;
+                base_displacement = fetchPC<uint32_t>();
                 PC += 4;
                 break;
             default:
@@ -385,11 +426,11 @@ Type loadFromEA_EXT(uint32_t base)
 
         switch (ext_word & 3) {
             case 2:
-                outer_displacement = *(int16_t*)(uintptr_t)PC;
+                outer_displacement = fetchPC<int16_t>();
                 PC += 2;
                 break;
             case 3:
-                outer_displacement = *(uint32_t*)(uintptr_t)PC;
+                outer_displacement = fetchPC<uint32_t>();
                 PC += 4;
                 break;
             default:
@@ -440,15 +481,15 @@ Type loadFromEA_Mod7(uint32_t, uint32_t reg)
 {
     if (reg == 0)
     {
-        uintptr_t addr = (uint32_t)*(int16_t*)(uintptr_t)PC;
+        uintptr_t addr = (uint32_t)fetchPC<int16_t>();
         PC += 2;
         return *(Type*)addr;
     } else if (reg == 1) {
-        uintptr_t addr = *(uint32_t*)(uintptr_t)PC;
+        uintptr_t addr = fetchPC<uint32_t>();
         PC += 4;
         return *(Type*)addr;
     } else if (reg == 2) {
-        int16_t off = *(int16_t*)(uintptr_t)PC;
+        int16_t off = fetchPC<int16_t>();
         uint32_t addr = (uint32_t)(uintptr_t)PC + off;
         PC += 2;
         return *(Type*)(uintptr_t)addr;
@@ -456,11 +497,11 @@ Type loadFromEA_Mod7(uint32_t, uint32_t reg)
         return loadFromEA_EXT<Type>(PC);
     } else if (reg == 4) {
         if (sizeof(Type) > 1) {
-            Type val = *(Type*)(uintptr_t)PC;
+            Type val = fetchPC<Type>();
             PC += sizeof(Type);
             return val;
         } else {
-            Type val = (Type)*(uint16_t*)(uintptr_t)PC;
+            Type val = (Type)fetchPC<uint16_t>();
             PC += sizeof(uint16_t);
             return val;
         }
@@ -526,7 +567,7 @@ uint32_t getEA_Mod4(uint32_t, uint32_t reg)
 template<class Type>
 uint32_t getEA_Mod5(uint32_t, uint32_t reg)
 {
-    uint32_t addr = getA<uint32_t>(reg) + *(int16_t*)(uintptr_t)PC;
+    uint32_t addr = getA<uint32_t>(reg) + fetchPC<int16_t>();
     PC += 2;
     return addr;
 }
@@ -534,7 +575,7 @@ uint32_t getEA_Mod5(uint32_t, uint32_t reg)
 template<class Type>
 uint32_t getExtendedEA(uint32_t base)
 {
-    uint16_t ext_word = *(uint16_t*)(uintptr_t)PC;
+    uint16_t ext_word = fetchPC<uint16_t>();
     uint8_t scale = 1 << ((ext_word & M68K_EA_SCALE) >> 9);
     uint8_t index_reg = (ext_word & M68K_EA_REG) >> 12;
 
@@ -552,11 +593,11 @@ uint32_t getExtendedEA(uint32_t base)
 
         switch (ext_word & M68K_EA_BD_SIZE) {
             case M68K_EA_BD_SIZE_WORD:
-                base_displacement = *(int16_t*)(uintptr_t)PC;
+                base_displacement = fetchPC<int16_t>();
                 PC += 2;
                 break;
             case M68K_EA_BD_SIZE_LONG:
-                base_displacement = *(uint32_t*)(uintptr_t)PC;
+                base_displacement = fetchPC<uint32_t>();
                 PC += 4;
                 break;
             default:
@@ -575,11 +616,11 @@ uint32_t getExtendedEA(uint32_t base)
 
         switch (ext_word & 3) {
             case 2:
-                outer_displacement = *(int16_t*)(uintptr_t)PC;
+                outer_displacement = fetchPC<int16_t>();
                 PC += 2;
                 break;
             case 3:
-                outer_displacement = *(uint32_t*)(uintptr_t)PC;
+                outer_displacement = fetchPC<uint32_t>();
                 PC += 4;
                 break;
             default:
@@ -630,15 +671,15 @@ uint32_t getEA_Mod7(uint32_t, uint32_t reg)
 {
     if (reg == 0)
     {
-        uint32_t addr = (uint32_t)*(int16_t*)(uintptr_t)PC;
+        uint32_t addr = (uint32_t)fetchPC<int16_t>();
         PC += 2;
         return addr;
     } else if (reg == 1) {
-        uint32_t addr = *(uint32_t*)(uintptr_t)PC;
+        uint32_t addr = fetchPC<uint32_t>();
         PC += 4;
         return addr;
     } else if (reg == 2) {
-        int16_t off = *(int16_t*)(uintptr_t)PC;
+        int16_t off = fetchPC<int16_t>();
         uint32_t addr = (uint32_t)(uintptr_t)PC + off;
         PC += 2;
         return addr;
@@ -713,7 +754,7 @@ void storeToEA_Mod4(uint32_t, uint32_t reg, Type value)
 template<class Type>
 void storeToEA_Mod5(uint32_t, uint32_t reg, Type value)
 {
-    uint32_t addr = getA<uint32_t>(reg) + *(int16_t*)(uintptr_t)PC;
+    uint32_t addr = getA<uint32_t>(reg) + fetchPC<int16_t>();
     PC += 2;
     *(Type*)(uintptr_t)addr = value;
 }
@@ -721,7 +762,7 @@ void storeToEA_Mod5(uint32_t, uint32_t reg, Type value)
 template<class Type>
 void storeToEA_Mod6(uint32_t, uint32_t reg, Type value)
 {
-    uint16_t ext_word = *(uint16_t*)(uintptr_t)PC;
+    uint16_t ext_word = fetchPC<uint16_t>();
     uint8_t scale = 1 << ((ext_word & M68K_EA_SCALE) >> 9);
     uint8_t index_reg = (ext_word & M68K_EA_REG) >> 12;
     uint32_t An = 0;
@@ -740,11 +781,11 @@ void storeToEA_Mod6(uint32_t, uint32_t reg, Type value)
 
         switch (ext_word & M68K_EA_BD_SIZE) {
             case M68K_EA_BD_SIZE_WORD:
-                base_displacement = *(int16_t*)(uintptr_t)PC;
+                base_displacement = fetchPC<int16_t>();
                 PC += 2;
                 break;
             case M68K_EA_BD_SIZE_LONG:
-                base_displacement = *(uint32_t*)(uintptr_t)PC;
+                base_displacement = fetchPC<uint32_t>();
                 PC += 4;
                 break;
             default:
@@ -763,11 +804,11 @@ void storeToEA_Mod6(uint32_t, uint32_t reg, Type value)
 
         switch (ext_word & 3) {
             case 2:
-                outer_displacement = *(int16_t*)(uintptr_t)PC;
+                outer_displacement = fetchPC<int16_t>();
                 PC += 2;
                 break;
             case 3:
-                outer_displacement = *(uint32_t*)(uintptr_t)PC;
+                outer_displacement = fetchPC<uint32_t>();
                 PC += 4;
                 break;
             default:
@@ -813,11 +854,11 @@ template<class Type>
 void storeToEA_Mod7(uint32_t, uint32_t reg, Type value)
 {
     if (reg == 0) {
-        uintptr_t addr = (uint32_t)*(int16_t*)(uintptr_t)PC;
+        uintptr_t addr = (uint32_t)fetchPC<int16_t>();
         PC += 2;
         *(Type*)addr = value;
     } else if (reg == 1) {
-        uintptr_t addr = *(uint32_t*)(uintptr_t)PC;
+        uintptr_t addr = fetchPC<uint32_t>();
         PC += 4;
         *(Type*)addr = value;
     } else {
