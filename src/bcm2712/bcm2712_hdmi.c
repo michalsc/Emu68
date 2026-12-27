@@ -1,4 +1,13 @@
 /*
+    Copyright © 2025-2026 Claude Schwarz <claude.schwarz@gmail.com>
+    Copyright © Emu68 contributors, see AUTHORS
+
+    This Source Code Form is subject to the terms of the
+    Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed
+    with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+*/
+
+/*
  * bcm2712_hdmi.c - Baremetal BCM2712 (Raspberry Pi 5 / CM5) HDMI0 Boot Modeset
  *
  * Allows overriding the EDID-negotiated physical HDMI0 resolution via
