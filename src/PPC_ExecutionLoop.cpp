@@ -33,6 +33,7 @@
 namespace Emu68::PPC {
 
 LRUCache __used__ cache __attribute__((aligned(64)));
+JumpCache jump_cache;
 
 __attribute__((aligned(4096))) uint8_t ppc_tmp_stack[65536];
 __attribute__((aligned(4096))) 
@@ -216,6 +217,7 @@ void PPCMainLoop()
 #endif
 
     cache.invalidateAll();
+    jump_cache.invalidateAll();
 
     loadContext(ctx);
 
@@ -348,6 +350,11 @@ void PPCMainLoop()
         {
             slot->cs_HostEntry = (uintptr_t)code;
             slot->cs_Epoch = slot_epoch;
+        }
+        /* The target of the exit was not known, let the code find it in the jump cache next time */
+        else if (slot == nullptr)
+        {
+            jump_cache.insert(ctx->JIT_EPOCH, PC, code);
         }
 #endif
 
@@ -494,6 +501,8 @@ extern "C" void StartupPPC()
         ppc.JIT_CONTROL |= (EMU68_BRANCH_INLINE_DISTANCE & JCCB_INLINE_RANGE_MASK) << JCCB_INLINE_RANGE;
         ppc.JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
         ppc.JIT_CONTROL2 = 0;
+
+        ppc.JUMP_CACHE = Emu68::PPC::jump_cache.getTargets();
 
         /* Start at reset vector */
         ppc.PC = 0xfff00100;

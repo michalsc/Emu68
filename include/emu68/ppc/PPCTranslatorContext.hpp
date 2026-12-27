@@ -93,6 +93,7 @@ public:
     void emitException(uint16_t type);
     bool emitLocalExit(uint32_t insn_fixup, uint32_t *target = nullptr);
     void emitChainJump(uint32_t *target);
+    void emitIndirectJump();
 
     /* The unit stops at PC which is known at the translation time, its end can be chained */
     void emitStopAtKnownPC() { tc_target_known = true; emitStop(); }

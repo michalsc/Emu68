@@ -14,6 +14,8 @@
 
 namespace Emu68::PPC {
 
+struct JumpTarget;
+
 struct PPCState
 {
     /* UISA - integer part */
@@ -65,6 +67,7 @@ struct PPCState
     uint32_t JIT_CONTROL2;
     uint32_t BASEREG;
     uint8_t * M68K_FLAG;
+    JumpTarget * JUMP_CACHE;
 };
 
 #define MSR_LE      0x000001

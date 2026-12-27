@@ -14,6 +14,8 @@
 #include <emu68/Node>
 #include <emu68/ppc/PPCLocalState.hpp>
 
+#include "config.h"
+
 namespace Emu68::PPC {
 
 struct PPCTranslationUnit;
@@ -73,5 +75,55 @@ struct ChainSlot
     uint64_t    cs_Epoch;
     uint32_t    cs_PPCAddress;
 } __attribute__((packed, aligned(4), may_alias));
+
+/*
+    Direct mapped cache of units reached through exits with target not known at the translation time,
+    e.g. blr or bctr. It is filled by the main loop and searched by the translated code, see
+    PPCTranslatorContext::emitIndirectJump().
+
+    Epoch of translation units is a part of the key, all entries become invalid when it advances. An
+    entry has to be removed explicitly if its unit is released within the same epoch.
+*/
+struct JumpTarget
+{
+    uint64_t    jt_Key;         /* Epoch in upper half, PPC address in lower half */
+    uint64_t    jt_HostEntry;
+};
+
+class JumpCache
+{
+    static constexpr uint32_t SIZE = 1 << EMU68_PPC_JUMP_CACHE_BITS;
+    static constexpr uint64_t KEY_NONE = ~0ULL;     /* PPC address is never odd */
+
+    JumpTarget targets[SIZE] __attribute__((aligned(64)));
+
+    /* Higher bits of the address are mixed in, otherwise code placed 4 KB apart would use the same entry */
+    JumpTarget& get(uint32_t address)
+    {
+        return targets[((address ^ (address >> EMU68_PPC_JUMP_CACHE_BITS)) >> 2) % SIZE];
+    }
+
+public:
+    JumpTarget* getTargets() { return targets; }
+
+    void insert(uint64_t epoch, uint32_t address, uint32_t *entry)
+    {
+        get(address) = { (epoch & 0xffffffff00000000ULL) | address, (uintptr_t)entry };
+    }
+
+    void invalidate(uint32_t address)
+    {
+        JumpTarget &target = get(address);
+
+        if ((uint32_t)target.jt_Key == address)
+            target.jt_Key = KEY_NONE;
+    }
+
+    void invalidateAll()
+    {
+        for (auto &target : targets)
+            target.jt_Key = KEY_NONE;
+    }
+};
 
 } // namespace Emu68::PPC

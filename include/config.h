@@ -43,6 +43,9 @@
 #define EMU68_PPC_CHAINING      1
 #endif
 
+/* Number of entries in the cache of PPC jump targets (blr, bctr), as power of two. 16 bytes per entry */
+#define EMU68_PPC_JUMP_CACHE_BITS   11
+
 #define EMU68_USE_LRU           1
 #define EMU68_LRU_WAY_COUNT     4
 #define EMU68_LRU_SET_COUNT     512

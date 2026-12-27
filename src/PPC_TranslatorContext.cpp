@@ -76,7 +76,7 @@ void PPCTranslatorContext::emitException(uint16_t type)
     Leave the unit with the PPC context in sync. If target, the PPC address this exit leads to, is
     known and equal to the start of the unit, the code loops back there as long as no interrupt is
     pending. Returns true in that case, the caller has to add FIXUP_LOOP to the exit block. Exits to
-    any other known target are chained.
+    any other known target are chained, unknown targets are searched in the jump cache.
 
     Allocates CTX, therefore it shall be used between save() and restore() only.
 */
@@ -123,10 +123,12 @@ bool PPCTranslatorContext::emitLocalExit(uint32_t insn_fixup, uint32_t *target)
         freeARMRegister(int_reg);
     }
 
-    if (target != nullptr && !inner_loop)
+    if (inner_loop)
+        emit(bx_lr());
+    else if (target != nullptr)
         emitChainJump(target);
     else
-        emit(bx_lr());
+        emitIndirectJump();
 
     return inner_loop;
 }
@@ -178,6 +180,51 @@ void PPCTranslatorContext::emitChainJump(uint32_t *target)
 #else
     (void)target;
 
+    emit(bx_lr());
+#endif
+}
+
+/*
+    Leave the unit with the PPC context in sync, all registers flushed and PC set to an address which
+    is not known at the translation time. If the address is found in the jump cache and no interrupt is
+    pending, the code branches directly to the next unit. Otherwise it returns to the main loop, which
+    puts the unit into the jump cache.
+*/
+void PPCTranslatorContext::emitIndirectJump()
+{
+#if EMU68_PPC_CHAINING
+    static_assert(sizeof(JumpTarget) == 16 && __builtin_offsetof(JumpTarget, jt_HostEntry) == 8,
+        "JumpTarget is loaded with single ldp");
+
+    uint8_t ctx = getCTX();
+    uint8_t tmp = allocARMRegister();
+    uint8_t key = allocARMRegister();
+    uint8_t target = allocARMRegister();
+
+    emit({
+        /* Pending interrupts and epoch, the upper half of the latter is a part of the key */
+        ldp64(ctx, tmp, key, __builtin_offsetof(PPCState, INT64)),
+        ldr64_offset(ctx, target, __builtin_offsetof(PPCState, JUMP_CACHE)),
+        cbnz_64(tmp, 9),
+
+        /* Get the entry, the index is calculated in the same way as in JumpCache::get() */
+        eor_reg(tmp, REG_PC, REG_PC, LSR, EMU68_PPC_JUMP_CACHE_BITS),
+        ubfx(tmp, tmp, 2, EMU68_PPC_JUMP_CACHE_BITS),
+        add64_reg(target, target, tmp, LSL, 4),
+        ldp64(target, tmp, target, 0),
+
+        /* Compare the key, go to the unit if it matches */
+        bfi64(key, REG_PC, 0, 32),
+        cmp64_reg(tmp, key, LSL, 0),
+        b_cc(A64_CC_NE, 2),
+        br(target),
+        bx_lr()
+    });
+
+    freeARMRegister(target);
+    freeARMRegister(key);
+    freeARMRegister(tmp);
+#else
     emit(bx_lr());
 #endif
 }
