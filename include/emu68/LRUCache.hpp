@@ -22,6 +22,10 @@ namespace Emu68 {
 constexpr uint32_t WAY_COUNT = EMU68_LRU_WAY_COUNT;
 constexpr uint32_t SET_COUNT = EMU68_LRU_SET_COUNT;
 
+/* The ways of a set are represented by the topmost bits of its alloc word */
+constexpr uint32_t ALLOC_TOP_BIT = 0x80000000;
+constexpr uint32_t ALLOC_MASK = ((1U << WAY_COUNT) - 1) << (32 - WAY_COUNT);
+
 struct Entry {
     uintptr_t ppc;
     uint32_t* arm;
