@@ -12,13 +12,18 @@
 
 unsigned char contributors[] = {
     "Michal Schulz\0"
+    "Ruben Aparicio\0"
     "Marlon Beijer\0"
+    "Philippe Carpentier\0"
+    "Pedro Cotter\0"
     "Tomaz Kac\0"
     "Michael Pye\0"
     "Adam Polkosnik\0"
     "Michael Rasmussen\0"
     "Claude Schwarz\0"
+    "Francisco Antonio Tapias Bravo\0"
     "Christophe Thibault\0"
+    "Tinic Uro\0"
     "Marcel Verdaasdonk\0"
     "Lukasz Winczura\0"
 };
