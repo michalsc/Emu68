@@ -476,6 +476,19 @@ uintptr_t top_of_ram;
 #include "ps_protocol.h"
 #endif
 
+// Combine consecutive device tree cells into a single 64-bit value
+static uint64_t read_cells(const uint32_t *cells, int count)
+{
+    uint64_t value = 0;
+
+    while (count-- > 0)
+    {
+        value = (value << 32) | BE32(*cells++);
+    }
+
+    return value;
+}
+
 // Helper function to map peripheral ranges
 void map_peripheral_ranges(char *node_name)
 {
@@ -496,41 +509,53 @@ void map_peripheral_ranges(char *node_name)
     int addr_bus_len = dt_get_property_value_u32(e, "#address-cells", 1, TRUE);
     int size_bus_len = dt_get_property_value_u32(e, "#size-cells", 1, TRUE);
 
-    int pos_abus = addr_bus_len - 1;
-    int pos_acpu = pos_abus + addr_cpu_len;
-    int pos_sbus = pos_acpu + size_bus_len;
+    const int entry_len = addr_bus_len + addr_cpu_len + size_bus_len;
 
-    while (len > 0)
+    for (; len > 0; len -= sizeof(uint32_t) * entry_len, ranges += entry_len)
     {
-        uint32_t addr_bus, addr_cpu;
-        uint32_t addr_len;
-        uintptr_t virt;
-
-        addr_bus = BE32(ranges[pos_abus]);
-        addr_cpu = BE32(ranges[pos_acpu]);
-        addr_len = BE32(ranges[pos_sbus]);
+        uint32_t *cpu_cells = ranges + addr_bus_len;
+        const uint64_t addr_bus = read_cells(ranges, addr_bus_len);
+        const uint64_t addr_cpu = read_cells(cpu_cells, addr_cpu_len);
+        const uint64_t addr_len = read_cells(cpu_cells + addr_cpu_len, size_bus_len);
+        uintptr_t virt = AS_INVALID;
 
         /* Ignore large identity mappings in /scb branch */
-        if(is_scb && addr_bus == addr_cpu)
+        if (is_scb && addr_bus == addr_cpu)
         {
-            len -= sizeof(int32_t) * (addr_bus_len + addr_cpu_len + size_bus_len);
-            ranges += addr_bus_len + addr_cpu_len + size_bus_len;
             continue;
         }
 
-        if (first_map) {
-            virt = addressSpaceAllocFixed(0xf2000000, addr_len, e->on_name);
-            first_map = false;
-        } else {
-            virt = addressSpaceAlloc(addr_len, e->on_name);
+        /* The allocator takes 32-bit sizes, reject anything exceeding its window */
+        if (addr_len <= AS_SIZE)
+        {
+            if (first_map) {
+                virt = addressSpaceAllocFixed(0xf2000000, addr_len, e->on_name);
+                first_map = false;
+            } else {
+                virt = addressSpaceAlloc(addr_len, e->on_name);
+            }
+        }
+
+        if (virt == AS_INVALID)
+        {
+            kprintf("[BOOT] FATAL: No address space for %s range, cpu: %08x%08x, len: %08x%08x\n", e->on_name,
+                    (uint32_t)(addr_cpu >> 32), (uint32_t)addr_cpu, (uint32_t)(addr_len >> 32), (uint32_t)addr_len);
+            continue;
         }
 
         mmu_map(addr_cpu, virt, addr_len,
                 MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 
-        kprintf("bus: %08x, cpu: %08x, len: %08x\n", addr_bus, addr_cpu, addr_len);
+        kprintf("bus: %08x%08x, cpu: %08x%08x, virt: %08x, len: %08x\n",
+                (uint32_t)(addr_bus >> 32), (uint32_t)addr_bus, (uint32_t)(addr_cpu >> 32), (uint32_t)addr_cpu,
+                (uint32_t)virt, (uint32_t)addr_len);
 
-        ranges[pos_acpu] = BE32(virt);
+        /* Store the new CPU address. It is always 32-bit, so clear all upper cells */
+        for (int i = 0; i < addr_cpu_len - 1; i++)
+        {
+            cpu_cells[i] = 0;
+        }
+        cpu_cells[addr_cpu_len - 1] = BE32((uint32_t)virt);
 
         #if 0
         if (addr_bus == 0x40000000) {
@@ -538,9 +563,6 @@ void map_peripheral_ranges(char *node_name)
             local_intc_base = *start_map << 21;
         }
         #endif
-
-        len -= sizeof(int32_t) * (addr_bus_len + addr_cpu_len + size_bus_len);
-        ranges += addr_bus_len + addr_cpu_len + size_bus_len;
     }
 }
 
