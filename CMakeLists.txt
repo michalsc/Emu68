@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.14.0)
-project(Emu68 VERSION 1.1.0)
-set(PROJECT_VERSION 1.1.0-beta.2)
+project(Emu68 VERSION 26.0)
+set(PROJECT_VERSION 26.0)
 
 option(ENABLE_DISASM "Enable disassembler" OFF)
 option(ENABLE_SWD_68K "Enable optional 68k SWD debug/automation agent (BCM2712)" OFF)
