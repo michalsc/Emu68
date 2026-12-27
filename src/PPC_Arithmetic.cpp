@@ -529,11 +529,14 @@ int rlwnmx(PPCTranslatorContext* tc, uint32_t opcode)
     GPR reg_rb = tc->mapGPRForRead(rb);
     GPR reg_ra = tc->mapGPRForWrite(ra);
 
+    GPR tmp = GPR::allocate();
+
     /* TODO: add obvious shortcuts! */
 
+    /* Rotate left. The shift goes to temporary register, rA can be the same register as rS */
     tc->emit({
-        neg_reg(reg_ra, reg_rb, LSL, 0),
-        rorv(reg_ra, reg_rs, reg_ra)
+        neg_reg(tmp, reg_rb, LSL, 0),
+        rorv(reg_ra, reg_rs, tmp)
     });
 
     /* Mask result if me - mb is not 31 */
