@@ -429,6 +429,26 @@ void dt_dump_node(of_node_t *n, int level)
     }
 }
 
+bool dt_is_compatible(of_node_t *node, const char *name)
+{
+    of_property_t *p = dt_find_property(node, "compatible");
+
+    if (p == NULL || p->op_value == NULL)
+        return false;
+
+    const char *s = p->op_value;
+    const char *end = s + p->op_length;
+
+    while (s < end)
+    {
+        if (!strcmp(s, name))
+            return true;
+        s += strlen(s) + 1;
+    }
+
+    return false;
+}
+
 void dt_dump_tree()
 {
     kprintf("[BOOT] Device Tree dump:\n");

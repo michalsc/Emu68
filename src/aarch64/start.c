@@ -748,8 +748,8 @@ void make_emu68_node()
     globals.fpu_disable = !!dt_find_property(e, "disable-fpu");
     globals.fast_page_zero = !!dt_find_property(e, "fast-page-zero");
 
-    bool is_bcm2711 = !!dt_find_node("/scb");
-    bool is_bcm2712 = !!dt_find_node("/axi");
+    const bool is_bcm2711 = dt_is_compatible(dt_find_node(NULL), "brcm,bcm2711");
+    const bool is_bcm2712 = dt_is_compatible(dt_find_node(NULL), "brcm,bcm2712");
 
     /* If /emu68/brcm-emmc does not exist yet (was not loaded from overlay) create it now with sane defaults */
     if ((e = dt_find_node("/emu68/brcm-emmc")) == NULL)
