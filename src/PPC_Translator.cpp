@@ -1211,8 +1211,11 @@ static __used__ int EMIT_mtcrf(PPCTranslatorContext *tc, uint32_t opcode)
                 orr_reg(reg_cr, reg_cr, tmp, LSL, 0)
             });
         } else {
+            /* The mask can be a repeating pattern, bic_immed does not handle it. Encode inverted mask instead */
+            uint32_t inverted = number_to_mask(~mask32);
+
             tc->emit({
-                bic_immed(reg_cr, reg_cr, (encoded >> 16) & 0x3f, encoded & 0x3f),
+                and_immed(reg_cr, reg_cr, (inverted >> 16) & 0x3f, inverted & 0x3f),
                 and_immed(tmp, reg_rs, (encoded >> 16) & 0x3f, encoded & 0x3f),
                 orr_reg(reg_cr, reg_cr, tmp, LSL, 0)
             });
