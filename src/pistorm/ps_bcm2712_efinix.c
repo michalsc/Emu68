@@ -1,4 +1,13 @@
 /*
+    Copyright © 2025-2026 Claude Schwarz <claude.schwarz@gmail.com>
+    Copyright © Emu68 contributors, see AUTHORS
+
+    This Source Code Form is subject to the terms of the
+    Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed
+    with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+*/
+
+/*
  * bcm2712_efinix.c - Big-Endian-Safe RP1 Efinix Trion Bitstream Loader for Emu68 (`TARGET=bcm2712`)
  *
  * Implements:

@@ -1,4 +1,13 @@
 /*
+    Copyright © 2025-2026 Claude Schwarz <claude.schwarz@gmail.com>
+    Copyright © Emu68 contributors, see AUTHORS
+
+    This Source Code Form is subject to the terms of the
+    Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed
+    with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+*/
+
+/*
  * support_rpi5.c - Minimal-Invasive Raspberry Pi 5 (BCM2712 + RP1) Platform Layer for Emu68
  *
  * - Endian-safe (`-mbig-endian` / `SCTLR_EL1.EE = 1`) MMIO & SRAM mailbox access via `rd32le`/`wr32le`/`LE32`

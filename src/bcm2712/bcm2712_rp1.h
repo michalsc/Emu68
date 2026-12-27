@@ -1,4 +1,13 @@
 /*
+    Copyright © 2025-2026 Claude Schwarz <claude.schwarz@gmail.com>
+    Copyright © Emu68 contributors, see AUTHORS
+
+    This Source Code Form is subject to the terms of the
+    Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed
+    with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+*/
+
+/*
  * bcm2712_rp1_hw.h - Big-Endian-Safe BCM2712 PCIe2 + RP1 + Fan + PIO0 + DW-AXI-DMAC Layer for Emu68
  *
  * NOTE: Emu68 runs AArch64 in Big-Endian data mode (`-mbig-endian`, `SCTLR_EL1.EE = 1`).

@@ -1,4 +1,13 @@
 /*
+    Copyright © 2025-2026 Claude Schwarz <claude.schwarz@gmail.com>
+    Copyright © Emu68 contributors, see AUTHORS
+
+    This Source Code Form is subject to the terms of the
+    Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed
+    with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+*/
+
+/*
  * bcm2712_fan.h — Shared control block between Emu68 Pi 5 ps_housekeeper (ARM64)
  *             and AmigaOS CLI tools (M68k via devicetree.resource /emu68/bcm2712-fan).
  *
