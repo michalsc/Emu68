@@ -33,10 +33,11 @@
 namespace Emu68::PPC {
 
 LRUCache __used__ cache __attribute__((aligned(64)));
+JumpCache jump_cache;
 
 __attribute__((aligned(4096))) uint8_t ppc_tmp_stack[65536];
 __attribute__((aligned(4096))) 
-#include "ppc_rom.h"
+#include "boards/ppc_rom.h"
 
 Emu68::List<PPCTranslationUnit> ICache[EMU68_HASHSIZE] __attribute__((aligned(256)));
 Emu68::List<TranslationUnitLRU> LRU;
@@ -188,23 +189,16 @@ static inline uint32_t * FindUnitQuick()
         if (node->ptu_Key == key)
         {
             /* Tell CPU we are going to execute the code soon, give it time to prefetch eventually */
-            asm volatile ("prfm plil1keep, [%0]"::"r"(node->ptu_ARMEntryPoint));
+            asm volatile ("prfm plil1keep, [%0]"::"r"(node->ptu_HostEntryPoint));
 
 #if EMU68_USE_LRU
-            cache.insertBlock(node->ptu_PPCAddress, (uint32_t*)node->ptu_ARMEntryPoint);
+            cache.insertBlock(node->ptu_PPCAddress, (uint32_t*)node->ptu_HostEntryPoint);
 #endif
-            return (uint32_t *)(node->ptu_ARMEntryPoint);
+            return (uint32_t *)(node->ptu_HostEntryPoint);
         }
     }
 
     return nullptr;
-}
-
-static inline uint32_t getLastPC()
-{
-    uint32_t lastPC;
-    __asm__ volatile("mov %w0, " CTX_LAST_PC_ASM:"=r"(lastPC));
-    return lastPC;
 }
 
 static inline struct PPCState *getCTX()
@@ -214,25 +208,22 @@ static inline struct PPCState *getCTX()
     return ctx;
 }
 
-static inline void setLastPC(uint32_t pc)
-{
-    __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(pc));
-}
-
 void PPCMainLoop()
 {
-    uint32_t LastPC;
     struct PPCState *ctx = GET_HOST_CTX();
+#if EMU68_PPC_CHAINING
+    ChainSlot *slot = nullptr;
+    uint64_t slot_epoch = 0;
+#endif
 
     cache.invalidateAll();
+    jump_cache.invalidateAll();
 
     loadContext(ctx);
 
     /* The JIT loop is running forever */
     while(1)
     {   
-        /* Load m68k context and last used PC counter into temporary register */ 
-        LastPC = getLastPC();
         ctx = GET_HOST_CTX();
 
 #ifndef PISTORM_ANY_MODEL
@@ -245,6 +236,13 @@ void PPCMainLoop()
         /* If any interrupts are pending */
         if (unlikely(ctx->INT64))
         {
+            if (unlikely(ctx->INT.RESET)) {
+                __asm__ volatile("clrex" ::: "memory");
+                ctx->INT64 = 0ULL;
+                saveContext(ctx);
+                return;
+            }
+
             uint32_t vector = 0;
 
             /* Check flags by the priority */
@@ -263,6 +261,15 @@ void PPCMainLoop()
             if (vector == 0x500) ctx->INT.EXT = 0;
 
             if (vector) {
+                /*
+                    An interrupt may lead to a task switch in the PPC kernel. Drop any
+                    open lwarx reservation, otherwise a stwcx. of the next task can
+                    succeed against the interrupted task's reservation. The PowerPC
+                    architecture allows a reservation to be lost at any time; an
+                    interrupted lwarx/stwcx. loop simply retries.
+                */
+                __asm__ volatile("clrex" ::: "memory");
+
                 /* 
                     When entering interrupt or exception:
                     - remember PC and MSR in SRR0 and SRR1
@@ -270,7 +277,6 @@ void PPCMainLoop()
                     - copy ILE bit to LE bit
                     - if IP is set, put vector into 0xfff0xxxx space
                     - Load PC with new address
-                    - reset LastPC to avoid short JIT path
                 */
 
                 /* Store SRR1 (MSR) and SRR0 (PC) */
@@ -289,38 +295,16 @@ void PPCMainLoop()
                 //ctx->MSR |= (ctx->MSR >> 16) & 1;
 
                 /* Set PC to new vector */
-                LastPC = 0xffffffff;
                 PC = vector;
             }
         }
 
-        /* The last PC is the same as currently set PC? */
-        if (LastPC == PC)
+        /* Find unit in the hashtable based on the PC value */
+        uint32_t *code = FindUnitQuick();
+
+        /* Unit does not exist? It has to be verified or translated first */
+        if (unlikely(code == NULL))
         {
-            /* Jump to the code now */
-            ARMCode();
-            continue;
-        }
-        else
-        {
-            /* Find unit in the hashtable based on the PC value */
-            uint32_t *code = FindUnitQuick();
-
-            /* Unit exists ? */
-            if (likely(code != NULL))
-            {
-                /* Store m68k PC of corresponding ARM code in CTX_LAST_PC */
-                __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(PC));
-
-                /* This is the case, load entry point into x12 */
-                ARMCode = (void (*)())code;
-                
-                ARMCode();
-
-                /* Go back to beginning of the loop */
-                continue;
-            }
-
             /* If we are that far there was no JIT unit found */
             saveContext(ctx);
 
@@ -349,15 +333,47 @@ void PPCMainLoop()
             }
 
 #if EMU68_USE_LRU
-            cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_ARMEntryPoint);
+            cache.insertBlock(node->ptu_PPCAddress, (uint32_t *)node->ptu_HostEntryPoint);
 #endif
             /* Load CPU context */
             loadContext(GET_HOST_CTX());
-            __asm__ volatile("mov " CTX_LAST_PC_ASM ", %w0": :"r"(PC));
-            /* Prepare ARM pointer in x12 and call it */
-            ARMCode = (void (*)())node->ptu_ARMEntryPoint;
-            ARMCode();
+
+            code = (uint32_t *)node->ptu_HostEntryPoint;
         }
+
+#if EMU68_PPC_CHAINING
+        /*
+            Previous unit was left through a chained exit. If the epoch has not changed since then
+            (the unit with the slot still exists) and the exit leads here, link it with this unit.
+        */
+        if (slot != nullptr && slot_epoch == ctx->JIT_EPOCH && slot->cs_PPCAddress == PC)
+        {
+            slot->cs_HostEntry = (uintptr_t)code;
+            slot->cs_Epoch = slot_epoch;
+        }
+        /* The target of the exit was not known, let the code find it in the jump cache next time */
+        else if (slot == nullptr)
+        {
+            jump_cache.insert(ctx->JIT_EPOCH, PC, code);
+        }
+#endif
+
+        /* Load entry point into x12 and call the code */
+        ARMCode = (void (*)())code;
+        ARMCode();
+
+#if EMU68_PPC_CHAINING
+        /*
+            A chained exit which could not use its link has left the address of its slot in x12. The
+            code is executed from a read only mapping, clear the executable region bit.
+        */
+        slot = nullptr;
+        if ((uintptr_t)ARMCode != (uintptr_t)code)
+        {
+            slot = (ChainSlot *)((uintptr_t)ARMCode & ~0x0000001000000000ULL);
+            slot_epoch = GET_HOST_CTX()->JIT_EPOCH;
+        }
+#endif
     }
 }
 
@@ -369,17 +385,19 @@ spinlock_t PPCStart;
 
 extern "C" void InitPPC()
 {
+    /* Init spinlock as busy */
+    PPCStart.lock = 1;
+
     kprintf("[PPC] InitPPC()\n");
 
     kprintf("[PPC] Setting up LRU\n");
 
     kprintf("[PPC] LRU Cache @ %p\n", &Emu68::PPC::cache);
 
-    asm volatile("mov " EPOCH_ASM ", %w0"::"r"(0));
-
     kprintf("[PPC] Setting up ICache\n");
 
-    Emu68::PPC::local_translator.tc_CodeStart = (uint32_t *)Emu68::PPC::jit_ppc.malloc((JCCB_INSN_DEPTH_MASK + 1) * 16 * 64);
+    /* Not from jit_ppc: the buffer has to survive jit_ppc.reset() */
+    Emu68::PPC::local_translator.tc_CodeStart = (uint32_t *)tlsf_malloc_aligned(tlsf, (JCCB_INSN_DEPTH_MASK + 1) * 16 * 64, 64);
     kprintf("[PPC] Temporary code at %p\n", Emu68::PPC::local_translator.tc_CodeStart);
     Emu68::PPC::local_state = (struct Emu68::PPC::PPCLocalState *)tlsf_malloc(tlsf, sizeof(Emu68::PPC::PPCLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
     kprintf("[PPC] ICache array at %p\n", Emu68::PPC::ICache);
@@ -394,78 +412,161 @@ extern "C" void InitPPC()
 extern struct M68KState * volatile __m68k_state;
 uint32_t ppc_boot_addr;
 
+#if EMU68_HOUSEKEEPER_STATS
+volatile uint64_t* ppc_counter_addr;
+#endif
+
+static struct Emu68::PPC::PPCState * volatile g_ppc_state = nullptr;
+static volatile uint32_t g_ppc_running = 0u;
+static volatile uint32_t g_ppc_paused  = 0u;
+static volatile uint32_t g_ppc_resume  = 0u;
+
+extern "C" void PPC_PauseForReset(void)
+{
+    if (!__atomic_load_n(&g_ppc_running, __ATOMIC_ACQUIRE) || !g_ppc_state) {
+        return;
+    }
+    __atomic_store_n(&g_ppc_paused, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ppc_resume, 0u, __ATOMIC_RELEASE);
+    g_ppc_state->INT.RESET = 1u;
+    __asm__ volatile("dsb sy; sev" ::: "memory");
+
+    uint64_t frq, t0, now;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t0));
+    uint64_t limit = frq / 5ULL; /* 200 ms safety timeout */
+    while (!__atomic_load_n(&g_ppc_paused, __ATOMIC_ACQUIRE)) {
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+        if ((now - t0) >= limit) {
+            kprintf("[PPC] WARNING: PauseForReset timeout!\n");
+            break;
+        }
+        __asm__ volatile("yield");
+    }
+}
+
+extern "C" void PPC_ResumeAfterReset(void)
+{
+    /*
+        Drop a PPC request still pending from before the reset. Only the interrupt server of
+        powerpc.library clears it, and that one does not exist yet in the rebooting system.
+        There is no M68k state yet when the Amiga is reset during early boot.
+    */
+    if (__m68k_state) {
+        __m68k_state->INTF.PPC = 0;
+    }
+
+    if (!__atomic_load_n(&g_ppc_paused, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    __atomic_store_n(&g_ppc_paused, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ppc_resume, 1u, __ATOMIC_RELEASE);
+    __asm__ volatile("dsb sy; sev" ::: "memory");
+}
+
 extern "C" void StartupPPC()
 {
     static struct Emu68::PPC::PPCState ppc;
+    bool first_boot = true;
+    uint64_t next_epoch = 0ULL;
 
-    /* Init spinlock as busy */
-    PPCStart.lock = 1;
+#if EMU68_HOUSEKEEPER_STATS
+    ppc_counter_addr = &ppc.IDLE_TIME;
+#endif
 
-    /* Init PPCState */
-    bzero(&ppc, sizeof(ppc));
-
-    /* Init FPR with NAN */
-    for (int fp=0; fp < 32; fp++) {
-        ppc.FPR_u64[fp] = 0x7fffffffffffffffULL;
-    }
-
-    ppc.MSR = MSR_IP | MSR_RI;
-
-    ppc.JIT_CACHE_TOTAL = Emu68::PPC::jit_ppc.total_size();
-    ppc.JIT_CACHE_FREE = Emu68::PPC::jit_ppc.free_size();
-    ppc.JIT_UNIT_COUNT = 0;
-    ppc.JIT_CONTROL = 0;
-    ppc.JIT_CONTROL |= (EMU68_M68K_INSN_DEPTH & JCCB_INSN_DEPTH_MASK) << JCCB_INSN_DEPTH;
-    ppc.JIT_CONTROL |= (EMU68_BRANCH_INLINE_DISTANCE & JCCB_INLINE_RANGE_MASK) << JCCB_INLINE_RANGE;
-    ppc.JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
-    ppc.JIT_CONTROL2 = 0;
-    
-    /* Start at reset vector */
-    ppc.PC = 0xfff00100;
-
-    /* Put some start parameters for now, remove later */
     extern uint16_t *framebuffer;
     extern uint32_t pitch;
     extern uint32_t fb_width;
     extern uint32_t fb_height;
 
-    /* Set PPC context pointer */
-    __asm__ volatile("mov " CTX_POINTER_ASM ", %0\n"::"r"(&ppc));
+    g_ppc_state = &ppc;
 
-    kprintf("[PPC] Waiting for startup\n");
+    for (;;) {
+        /* Init PPCState */
+        bzero(&ppc, sizeof(ppc));
+        ppc.JIT_EPOCH = next_epoch;
 
-    spinlock_acquire(&PPCStart);
+        /* Init FPR with NAN */
+        for (int fp=0; fp < 32; fp++) {
+            ppc.FPR_u64[fp] = 0x7fffffffffffffffULL;
+        }
 
-    kprintf("[PPC] Starting up!\n");
+        ppc.MSR = MSR_IP | MSR_RI;
 
-    ppc.GPR[3] = BE32((uint32_t)(intptr_t)framebuffer);
-    ppc.GPR[4] = BE32((uint32_t)fb_width);
-    ppc.GPR[5] = BE32((uint32_t)fb_height);
-    ppc.GPR[6] = BE32((uint32_t)pitch);
-    ppc.CTR = BE32((uint32_t)ppc_boot_addr);
+        ppc.JIT_CACHE_TOTAL = Emu68::PPC::jit_ppc.total_size();
+        ppc.JIT_CACHE_FREE = Emu68::PPC::jit_ppc.free_size();
+        ppc.JIT_UNIT_COUNT = 0;
+        ppc.JIT_CONTROL = 0;
+        ppc.JIT_CONTROL |= (EMU68_M68K_INSN_DEPTH & JCCB_INSN_DEPTH_MASK) << JCCB_INSN_DEPTH;
+        ppc.JIT_CONTROL |= (EMU68_BRANCH_INLINE_DISTANCE & JCCB_INLINE_RANGE_MASK) << JCCB_INLINE_RANGE;
+        ppc.JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
+        ppc.JIT_CONTROL2 = 0;
 
-    Emu68::PPC::PrintContext(&ppc);
+        ppc.JUMP_CACHE = Emu68::PPC::jump_cache.getTargets();
 
-    /* It is time to enable the non-secure physical timer on GIC, if available */
-    if (gic_available()) {
-        gic_local_init();
-        gic_set_priority(GIC_PPI_NPTIMER, 0x80);
-        gic_irq_eanble(GIC_PPI_NPTIMER);
+        /* Start at reset vector */
+        ppc.PC = 0xfff00100;
+
+        /* Set PPC context pointer */
+        __asm__ volatile("mov " CTX_POINTER_ASM ", %0\n"::"r"(&ppc));
+
+        if (first_boot) {
+            kprintf("[PPC] Waiting for startup\n");
+            spinlock_acquire(&PPCStart);
+            kprintf("[PPC] Starting up!\n");
+        } else {
+            kprintf("[PPC] Restarting after Amiga reset...\n");
+        }
+
+        ppc.GPR[3] = BE32((uint32_t)(intptr_t)framebuffer);
+        ppc.GPR[4] = BE32((uint32_t)fb_width);
+        ppc.GPR[5] = BE32((uint32_t)fb_height);
+        ppc.GPR[6] = BE32((uint32_t)pitch);
+        ppc.CTR = BE32((uint32_t)ppc_boot_addr);
+
+        if (first_boot) {
+            Emu68::PPC::PrintContext(&ppc);
+
+            /* It is time to enable the non-secure physical timer on GIC, if available */
+            if (gic_available()) {
+                gic_local_init();
+                gic_set_priority(GIC_PPI_NPTIMER, 0x80);
+                gic_irq_eanble(GIC_PPI_NPTIMER);
+            }
+
+            /* Get arm cycle counter on start - debug only, can go away later */
+            __asm__ volatile("mrs %0, PMCCNTR_EL0":"=r"(Emu68::PPC::arm_cycle_counter_start));
+            first_boot = false;
+        }
+
+        /* Chain pointers to flag causing interrupt on the counterpart */
+        __m68k_state->PPC_EE_FLAG = &ppc.INT.EXT;
+        ppc.M68K_FLAG = &__m68k_state->INTF.PPC;
+
+        /* Enable external interrupts on ARM - it doesn't mean PPC will get them */
+        __asm__ volatile("msr daifclr, #7");
+
+        __atomic_store_n(&g_ppc_running, 1u, __ATOMIC_RELEASE);
+        Emu68::PPC::PPCMainLoop();
+        __atomic_store_n(&g_ppc_running, 0u, __ATOMIC_RELEASE);
+
+        /* Mask ARM IRQs while parked for Amiga warm reset */
+        __asm__ volatile("msr daifset, #7");
+        next_epoch = ppc.JIT_EPOCH + 1ULL;
+
+        Emu68::PPC::jit_ppc.reset();
+        Emu68::PPC::LRU.clear();
+        for(auto &b: Emu68::PPC::ICache) {
+            b.clear();
+        }
+
+        __atomic_store_n(&g_ppc_paused, 1u, __ATOMIC_RELEASE);
+        __asm__ volatile("dsb sy; sev" ::: "memory");
+        while (!__atomic_load_n(&g_ppc_resume, __ATOMIC_ACQUIRE)) {
+            __asm__ volatile("wfe");
+        }
+        __atomic_store_n(&g_ppc_resume, 0u, __ATOMIC_RELEASE);
     }
-
-    /* Enable external interrupts on ARM - it doesn't mean PPC will get them */
-    __asm__ volatile("msr daifclr, #7");
-
-    /* Get arm cycle counter on start - debug only, can go away later */
-    __asm__ volatile("mrs %0, PMCCNTR_EL0":"=r"(Emu68::PPC::arm_cycle_counter_start));
-
-    /* Chain pointers to flag causing interrupt on the counterpart */
-    __m68k_state->PPC_EE_FLAG = &ppc.INT.EXT;
-    ppc.M68K_FLAG = &__m68k_state->INTF.PPC;
-
-    Emu68::PPC::PPCMainLoop();
-
-    Emu68::PPC::PrintContext(&ppc);
 }
 
 extern "C" void PPCReportInterrupt(int interrupt)
@@ -482,3 +583,6 @@ extern "C" void PPCReportInterrupt(int interrupt)
             break;
     }
 }
+
+uint32_t powerpc_rom_size = sizeof(Emu68::PPC::ppc_rom_img);
+uint32_t powerpc_stack_size = sizeof(Emu68::PPC::ppc_tmp_stack);

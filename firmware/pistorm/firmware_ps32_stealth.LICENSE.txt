@@ -1,0 +1,27 @@
+firmware_ps32_stealth.bin.gz = firmware.bin.gz of https://github.com/PiStorm/pistorm32-lite-gateware
+commit fa94949789eb9262c02194bd59d469b8a7c26c52 (2023-01-07), 41246 bytes, md5 dc991d0738994269324501433ad93e8e
+(unpacked bitstream 655690 bytes, md5 70c72134521cd0a2da3f157f4b368465).
+Loaded by Emu68 only in PiStorm32-lite stealth mode (src/pistorm/ps_protocol.c, ps32_load_stealth_firmware).
+Licence of that repository:
+
+MIT License
+
+Copyright (c) 2022 PiStorm
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

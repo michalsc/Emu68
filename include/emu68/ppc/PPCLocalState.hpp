@@ -16,7 +16,7 @@ namespace Emu68::PPC {
 struct PPCLocalState
 {
     void *          pls_PPCPtr;
-    uint32_t        pls_ARMOffset;
+    uint32_t        pls_HostOffset;
     uint8_t         pls_RegMap[38];
     int32_t         pls_PCRel;
 };

@@ -1,0 +1,66 @@
+firmware_ps32_bcm2712.bin.gz = PiStorm32-lite BCM2712 (Raspberry Pi 5 / CM5) Efinix FPGA bitstream
+341371 bytes, md5 4a66512eeeb8726c1346320f4442163e
+(unpacked bitstream 655690 bytes, md5 168524606b6ca7b2a8c5ad24a23d5558).
+Loaded by Emu68 on the BCM2712 PiStorm32-lite target (src/pistorm/ps_bcm2712_efinix.c).
+
+Proprietary Binary Firmware License
+
+Copyright (c) 2025-2026 Claude Schwarz. All rights reserved.
+
+Origin & Provenance:
+This FPGA bitstream ("the Firmware") is a complete from-scratch, clean-room
+development by Claude Schwarz. It does NOT use, derive from, or contain any
+code, RTL, IP, or components of the previous PiStorm32-lite gateware
+(PiStorm/pistorm32-lite-gateware).
+
+This binary Firmware is proprietary software and is NOT currently licensed under
+the Mozilla Public License 2.0 (MPL-2.0) or any other open-source license. It is
+distributed solely under the following terms:
+
+1. Grant of Rights to Official Emu68:
+   Michal Schulz and the official Emu68 project (https://github.com/michalsc/Emu68)
+   are granted a non-exclusive, worldwide, royalty-free license to include,
+   bundle, and redistribute the Firmware in unmodified binary form as part of
+   official Emu68 source repositories and official binary releases.
+
+2. Permitted End-User Use:
+   End users are granted a limited, non-exclusive, revocable license to use the
+   Firmware solely under ALL of the following cumulative conditions:
+   (a) Authorized Hardware Only: The Firmware may be loaded and executed ONLY on
+       genuine PiStorm32-lite hardware originally designed by Claude Schwarz.
+       Use on any other hardware, third-party board, redesign, or unauthorized
+       hardware derivative not designed by Claude Schwarz is strictly prohibited.
+   (b) Official Emu68 Builds Only: The Firmware may be used ONLY in conjunction
+       with official, unmodified releases or builds of Emu68 from
+       https://github.com/michalsc/Emu68 (or builds explicitly authorized in
+       writing by Claude Schwarz or Michal Schulz).
+
+3. Prohibited Uses:
+   Without prior written permission from Claude Schwarz, you may NOT:
+   (a) Use, load, bundle, or redistribute the Firmware with unofficial forks,
+       patches, or modified derivatives of Emu68 — including, without limitation,
+       any fork or build that repurposes ARM CPU cores for non-Emu68 workloads,
+       enables native ARM code execution from AmigaOS, adds non-standard CPU
+       instructions, or violates the Emu68 architectural rules (AGENTS.md).
+   (b) Modify, patch, decompile, disassemble, or reverse engineer the Firmware.
+   (c) Redistribute the Firmware standalone or as part of any third-party
+       software package, distribution, or commercial product outside official
+       Emu68 releases.
+
+4. Planned Open-Source Release:
+   Following a 1.5-year (18-month) period after release, Claude Schwarz plans to
+   publish the HDL/source code of the Firmware under the Mozilla Public License
+   2.0 (MPL-2.0). Until such official source release is published by Claude
+   Schwarz, the terms of this license remain in full force and effect.
+
+5. Reservation of Rights & Termination:
+   All rights not expressly granted herein remain reserved by Claude Schwarz.
+   Any violation of these terms automatically terminates your license to use
+   the Firmware.
+
+6. Disclaimer of Warranty:
+   THE FIRMWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE FIRMWARE OR ITS USE.

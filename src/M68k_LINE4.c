@@ -1264,10 +1264,9 @@ static uint32_t EMIT_MOVEtoSR(struct TranslatorContext *ctx, uint16_t opcode)
         and_reg(cc, changed, src, LSL, 0),
         eor_reg(changed, orig, cc, LSL, 0),
 
-        /* If trace bits changed, break JIT loop */
-        tbz(changed, SRB_T0, 3),
-        tbz(changed, SRB_T1, 2),
-        mov_reg(12, WZR),
+        /* If trace bits changed, break JIT loop by clearing x12 register */
+        ands_immed(31, changed, 2, 32 - SRB_T0),
+        csel64(12, 12, 31, A64_CC_EQ),
 
         /* If neither S nor M changed, go further */
         ands_immed(31, changed, 2, 32 - SRB_M),
@@ -1534,8 +1533,11 @@ static uint32_t EMIT_BKPT(struct TranslatorContext *ctx, uint16_t opcode)
 {
     (void)opcode;
 
-    /* Breakpoint generates illegal exception, but also advances PC */
-    EMIT_AdvancePC(ctx, 2);
+    /*
+        With no debugger answering the breakpoint cycle, BKPT takes the illegal
+        instruction exception. That is a fault: the stacked PC is the address of
+        the BKPT itself, exactly as for ILLEGAL, so the PC is not advanced here.
+    */
     EMIT_FlushPC(ctx);
     EMIT_Exception(ctx, VECTOR_ILLEGAL_INSTRUCTION, 0);
     EMIT(ctx, INSN_TO_LE(0xffffffff));
@@ -1631,7 +1633,8 @@ static uint32_t EMIT_RESET(struct TranslatorContext *ctx, uint16_t opcode)
         EMIT(ctx, ldp64(31, i, i+1, i*8));
     EMIT(ctx, 
         ldr64_offset(31, 30, 240),
-        ldp64_postindex(31, 0, 1, 256)
+        ldp64_postindex(31, 0, 1, 256),
+        mov_immed_u16(12, 0, 0)
     );
 
 #endif
@@ -1695,13 +1698,11 @@ static uint32_t EMIT_STOP(struct TranslatorContext *ctx, uint16_t opcode)
         mov_immed_u16(cc, new_sr, 0),
         eor_reg(changed, orig, cc, LSL, 0),
 
-        /* If trace bits changed, break JIT loop */
-        tbz(changed, SRB_T0, 3),
-        tbz(changed, SRB_T1, 2),
-        mov_reg(12, WZR),
+        /* If trace bits changed, break JIT loop by clearing x12 register */
+        ands_immed(31, changed, 2, 32 - SRB_T0),
+        csel64(12, 12, 31, A64_CC_EQ),
 
         /* Perform eventual stack switch */
-
         /* If neither S nor M changed, go further */
         ands_immed(31, changed, 2, 32 - SRB_M),
         b_cc(A64_CC_EQ, 12),
@@ -1857,10 +1858,9 @@ static uint32_t EMIT_RTE(struct TranslatorContext *ctx, uint16_t opcode)
         eor_reg(changed, changed, cc, LSL, 0),
         eor_reg(cc, changed, cc, LSL, 0),
 
-        /* If trace bits changed, break JIT loop */
-        tbz(changed, SRB_T0, 3),
-        tbz(changed, SRB_T1, 2),
-        mov_reg(12, WZR),
+        /* If trace bits changed, break JIT loop by clearing x12 register */
+        ands_immed(31, changed, 2, 32 - SRB_T0),
+        csel64(12, 12, 31, A64_CC_EQ),
 
         /* Now since stack is cleaned up, perform eventual stack switch */
         /* If neither S nor M changed, go further */
@@ -2238,10 +2238,11 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
                 tmp = RA_AllocARMRegister(ctx);
                 tmp2 = RA_AllocARMRegister(ctx);
                 EMIT(ctx,
-                    tbz(reg, 31, 5),
+                    tbz(reg, 31, 6),
                         ldr64_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, PPC_EE_FLAG)),
                         mov_immed_u16(tmp2, 255, 0),
                         strb_offset(tmp, tmp2, 0),
+                        dsb_ishst(),
                         sev(),
                     tbz(reg, 30, 2),
                         strb_offset(ctxreg, WZR, __builtin_offsetof(struct M68KState, INTF.PPC)),
@@ -3407,8 +3408,8 @@ void check_cacr()
             uint32_t *start;
             uint32_t *end;
             uint32_t *ret = __builtin_return_address(0);
-            start = u->mt_ARMEntryPoint;
-            end = start + u->mt_ARMInsnCnt;
+            start = u->mt_HostEntryPoint;
+            end = start + u->mt_HostInsnCnt;
 
             /* Keep only one entry in cache - the one that flushed it, throw everything else away */
             if (ret >= start && ret < end) {
@@ -3428,6 +3429,8 @@ void check_cacr()
             
         __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));
 
+        /* Units were removed, all remaining ones and all links between them are not valid anymore */
+        __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
         LRU_InvalidateAll();
 
         if (keep != NULL)
@@ -3442,8 +3445,10 @@ void do_reset()
 {
     void ps_send_reset();
 
+#ifndef BCM2712
     struct Size sz = get_display_size();
     init_display(sz, NULL, NULL);
+#endif
 
     ps_send_reset();
 }

@@ -218,13 +218,83 @@ static void int_ftoa(char *buf, double value)
     int_itoa(buf, 10, exp, 0, 0, 0, 0, 0, 0, 0);
 }
 
-void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
+void kprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, ...);
+
+
+static inline uint64_t read_cntfrq(void)
+{
+    uint64_t v;
+    asm volatile("mrs %0, CNTFRQ_EL0" : "=r"(v));
+    return v & 0xffffffffULL;   /* only the low 32 bits are defined */
+}
+
+static inline uint64_t read_cntvct(void)
+{
+    uint64_t v;
+    asm volatile("isb; mrs %0, CNTVCT_EL0" : "=r"(v) :: "memory");
+    return v;
+}
+
+struct timestamp {
+    uint32_t sec;
+    uint32_t usec;
+};
+
+static inline void get_timestamp(struct timestamp *ts)
+{
+    uint64_t freq = read_cntfrq();
+    uint64_t cnt  = read_cntvct();
+
+    uint64_t sec = cnt / freq;
+    uint64_t rem = cnt - sec * freq;            /* rem < freq < 2^32 */
+
+    ts->sec  = (uint32_t)sec;
+    ts->usec = (uint32_t)((rem * 1000000ULL) / freq);   /* < 2^52, no overflow */
+}
+
+static inline uint64_t read_mpidr(void)
+{
+    uint64_t v;
+    asm volatile("mrs %0, MPIDR_EL1" : "=r"(v));
+    return v;
+}
+
+static inline uint32_t get_core_id(void)
+{
+    uint64_t mpidr = read_mpidr();
+
+    if (mpidr & (1ULL << 24))               /* MT=1: Aff0 is the thread, the core is in Aff1 */
+        return (mpidr >> 8) & 0xff;
+    else                                    /* MT=0: the core is in Aff0 */
+        return mpidr & 0xff;
+}
+
+void putc_proxy(putc_func putc_f, void *putc_data, char c)
+{
+    static bool need_timestamp = true;
+
+    if (need_timestamp && c != 0) {
+        need_timestamp = false;
+        struct timestamp ts;
+        get_timestamp(&ts);
+        kprintf_pc(putc_f, putc_data, "[%d:%04d.%06d] ", get_core_id(), ts.sec, ts.usec);
+    }
+
+    putc_f(putc_data, c);
+
+    if (c == '\n') {
+        need_timestamp = true;
+    }
+}
+
+/* The formatter alone: no timestamps. For text that goes into memory. */
+void vkprintf_raw(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
 {
     char tmpbuf[32];
+    char c;
 
-    while(*format)
+    do
     {
-        char c;
         char alternate_form = 0;
         int size_mod = 0;
         int length_mod = 0;
@@ -506,7 +576,25 @@ void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format
                     break;
             }
         }
-    }
+    } while(c != 0);
+}
+
+struct proxy_data {
+    putc_func putc_f;
+    void *putc_data;
+};
+
+static void putc_with_timestamp(void *data, char c)
+{
+    struct proxy_data *p = data;
+    putc_proxy(p->putc_f, p->putc_data, c);
+}
+
+/* The formatter with a timestamp at the start of every line */
+void vkprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, va_list args)
+{
+    struct proxy_data p = { putc_f, putc_data };
+    vkprintf_raw(putc_with_timestamp, &p, format, args);
 }
 
 void kprintf_pc(putc_func putc_f, void *putc_data, const char * restrict format, ...)
@@ -631,7 +719,7 @@ void sprintf(char *buf, const char * restrict format, ...)
 {
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putc_s, &buf, format, v);
+    vkprintf_raw(putc_s, &buf, format, v);
     va_end(v);
 }
 
@@ -641,7 +729,7 @@ void __sprintf_chk(char *buf, int flag, size_t strlen, const char *format, ...)
     (void)strlen;
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putc_s, &buf, format, v);
+    vkprintf_raw(putc_s, &buf, format, v);
     va_end(v);
 }
 
@@ -651,7 +739,7 @@ void __snprintf_chk(char *buf, size_t, int flag, size_t strlen, const char *form
     (void)strlen;
     va_list v;
     va_start(v, format);
-    vkprintf_pc(putc_s, &buf, format, v);
+    vkprintf_raw(putc_s, &buf, format, v);
     va_end(v);
 }
 

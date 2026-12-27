@@ -27,6 +27,7 @@ __attribute__((aligned(4096)))
 #include "./mailbox.resource.h"
 #include "./powerpc.library.h"
 #include "./gic400.library.h"
+#include "./arm-intc.library.h"
 #include "./cma.resource.h"
 
 static struct { 
@@ -42,6 +43,7 @@ static struct {
     { mailbox_resource, sizeof(mailbox_resource), 0},
     { powerpc_library, sizeof(powerpc_library), 0 },
     { gic400_library, sizeof(gic400_library), 0 },
+    { arm_intc_library, sizeof(arm_intc_library), 0 },
     { cma_resource, sizeof(cma_resource), 0 },
     { NULL, 0, 0 }
 };
@@ -175,6 +177,10 @@ static void build_fdt()
 
     fdt.totalsize += strings_len + data_len * sizeof(uint32_t);
 
+    if (fdt_base) {
+        tlsf_free(tlsf, fdt_base);
+        fdt_base = NULL;
+    }
     fdt_base = tlsf_malloc_aligned(tlsf, (fdt.totalsize + 4095) & ~4095, 4096);
     *fdt_base = fdt;
     fdt_base->off_mem_rsvmap = sizeof(struct fdt_header);
@@ -200,12 +206,15 @@ static void build_fdt()
     The board is provided with its own m68k ROM with the driver inside. No ARM-side code is used in this board.
 */
 
+static void *saved_rom_modules = NULL;
+static uint32_t saved_rom_alloc_len = 0;
+
 static void map(struct ExpansionBoard *board)
 {
     uint32_t total_length = 0;
     void *rom_modules = 0;
     void *virt_base = (void*)((uintptr_t)board->map_base + 0x1000);
-    
+
     build_fdt();
 
     kprintf("[BOARD] Mapping ZIII Emu68 ROM board at address %08x\n", board->map_base);
@@ -225,9 +234,24 @@ static void map(struct ExpansionBoard *board)
 
     total_length = (total_length + 4095) & ~4095;
 
-    rom_modules = tlsf_malloc_aligned(tlsf, total_length, 4096);
+    if (saved_rom_modules && saved_rom_alloc_len >= total_length) {
+        rom_modules = saved_rom_modules;
+        memset(rom_modules, 0, total_length);
+    } else {
+        if (saved_rom_modules) {
+            tlsf_free(tlsf, saved_rom_modules);
+        }
+        saved_rom_modules = tlsf_malloc_aligned(tlsf, total_length, 4096);
+        saved_rom_alloc_len = total_length;
+        rom_modules = saved_rom_modules;
+    }
 
     mmu_map(mmu_virt2phys((uintptr_t)rom_modules), board->map_base + 0x1000, total_length, MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_READ_ONLY | MMU_ATTR_CACHED, 0);
+
+    /* Put total length into ROM so that the scanner know when to stop */
+    *((uint32_t *)rom_modules) = total_length;
+    rom_modules = (void*)((uintptr_t)rom_modules + 4);
+    virt_base = (void*)((uintptr_t)virt_base + 4);
 
     for (int i=0; roms[i].rom_base; i++)
     {
@@ -257,6 +281,9 @@ static void map(struct ExpansionBoard *board)
             virt_base = (void*)((uintptr_t)virt_base + size);
         }
     }
+
+    clear_entire_dcache();
+    __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
 }
 
 static struct ExpansionBoard board = {

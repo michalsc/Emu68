@@ -37,6 +37,10 @@ class List
 
 public:
     List() {
+        clear();
+    }
+
+    void clear() {
         l_head.setNext(&l_tail);
         l_head.setPrev(nullptr);
         

@@ -14,16 +14,19 @@
 
 #include "disasm.h"
 #include "RegisterMapping.h"
+#include "globals.h"
 
 #ifdef PISTORM_CLASSIC
 #define PS_PROTOCOL_IMPL
 #include "pistorm/ps_protocol.h"
+#include "ps_bus_lock.h"
 #endif
 
 register uint64_t (*ARMCode)() __asm__("x12");
-extern uint32_t EPOCH;
 
-extern void M68K_RaiseTraceException(void);
+extern void M68K_RaiseTraceException(uint32_t address);
+extern void M68K_RaiseUnalignedPCException(void);
+
 
 #if 0
 static inline uint32_t getLastPC()
@@ -52,6 +55,14 @@ static inline void setLastPC(uint32_t pc)
 }
 
 extern struct List ICache[EMU68_HASHSIZE];
+extern struct M68KState *__m68k_state;
+
+/* Chipset interrupt shadows, maintained in aarch64/vectors.c */
+extern struct INT_shadow {
+    uint16_t INTENA;
+    uint16_t INTREQ;
+    uint8_t  ARMPending;
+} INT_shadow;
 //void M68K_LoadContext(struct M68KState *ctx);
 //void M68K_SaveContext(struct M68KState *ctx);
 void M68K_PrintContext(struct M68KState *ctx);
@@ -165,6 +176,21 @@ static_assert((EMU68_LRU_WAY_COUNT * sizeof(struct Entry)) % 64 == 0,
 #define ALLOC_MASK (((1ULL << EMU68_LRU_WAY_COUNT) - 1) << (sizeof(LRU.alloc[0]) * 8 - EMU68_LRU_WAY_COUNT))
 #define ALLOC_TOP_BIT (1ULL << (sizeof(LRU.alloc[0]) * 8 - 1))
 
+/*
+    Get the chain slot from the value left in x12 by a chained exit. Only slots of code
+    residing in the JIT cache can be linked.
+*/
+static inline HostChainSlot *GetChainSlot(uintptr_t addr)
+{
+    const uintptr_t exec_bit = 0x0000001000000000ULL;
+    const uintptr_t offset = addr - ((uintptr_t)globals.m68k_jit_virt_base | exec_bit);
+
+    if (offset < __m68k_state->JIT_CACHE_TOTAL)
+        return (HostChainSlot *)(addr & ~exec_bit);
+
+    return NULL;
+}
+
 static uint32_t* LRU_FindBlock(struct LRU *lru, uint32_t address)
 {
     const uint32_t set = ADDR_2_SET(address);
@@ -247,7 +273,7 @@ void LRU_InsertBlock(struct LRU *lru, struct M68KTranslationUnit *unit)
 
     // Insert new entry
     e[loc].m68k = unit->mt_M68kAddress;
-    e[loc].arm = unit->mt_ARMEntryPoint;
+    e[loc].arm = unit->mt_HostEntryPoint;
 
     // Touch the last used
     uint64_t current = lru->alloc[set] & ~mask; 
@@ -280,7 +306,7 @@ static uint32_t* FindUnitQuick(struct LRU *lru, struct List *icache, struct M68K
         uint64_t        mt_Key;             /*     1 x 8 bytes - match key, the two above combined */
     } u;
 
-    u.mt_Epoch = EPOCH;
+    u.mt_Epoch = JIT_EPOCH_UNITS(ctx->JIT_EPOCH);
     u.mt_M68kAddress = PC;
 
     uint64_t key = u.mt_Key;
@@ -296,7 +322,7 @@ static uint32_t* FindUnitQuick(struct LRU *lru, struct List *icache, struct M68K
         if (un.unit->mt_Key == key)
         {
             /* Tell CPU we are going to execute the code soon, give it time to prefetch eventually */
-            asm volatile ("prfm plil1keep, [%0]"::"r"(un.unit->mt_ARMEntryPoint));
+            asm volatile ("prfm plil1keep, [%0]"::"r"(un.unit->mt_HostEntryPoint));
 
             /* Node was found and it was not the first one in the bucket, move it to the top now */
             if (bucket->lh_Head.ln_Next != un.node) {
@@ -307,7 +333,7 @@ static uint32_t* FindUnitQuick(struct LRU *lru, struct List *icache, struct M68K
 #if EMU68_USE_LRU
             LRU_InsertBlock(lru, un.unit);
 #endif
-            return (void*)un.unit->mt_ARMEntryPoint;
+            return (void*)un.unit->mt_HostEntryPoint;
         } else if (un.unit->mt_M68kAddress == u.mt_M68kAddress) {
             /* 
                 The code from current epoch was not found, but there is a code with right entry point 
@@ -329,10 +355,10 @@ static uint32_t* FindUnitQuick(struct LRU *lru, struct List *icache, struct M68K
         */
         if (candidateUnit != NULL) {
             /* Prefetch first, during prefetch we will insert the entry into LRU */
-            asm volatile ("prfm plil1keep, [%0]"::"r"(candidateUnit->mt_ARMEntryPoint));
+            asm volatile ("prfm plil1keep, [%0]"::"r"(candidateUnit->mt_HostEntryPoint));
             LRU_InsertBlock(lru, candidateUnit);
             M68K_LoadContext(ctx);
-            return candidateUnit->mt_ARMEntryPoint;
+            return candidateUnit->mt_HostEntryPoint;
         }
     }
 
@@ -358,7 +384,7 @@ static inline struct M68KTranslationUnit *FindUnitNoLRU(struct List *icache)
         if (un.unit->mt_M68kAddress == PC)
         {
             /* Tell CPU we are going to execute the code soon, give it time to prefetch eventually */
-            asm volatile ("prfm plil1keep, [%0]"::"r"(un.unit->mt_ARMEntryPoint));
+            asm volatile ("prfm plil1keep, [%0]"::"r"(un.unit->mt_HostEntryPoint));
 
             /* Node was found and it was not the first one in the bucket, move it to the top now */
             if (bucket->lh_Head.ln_Next != un.node) {
@@ -405,6 +431,14 @@ void ProcessIRQ(struct M68KState *ctx)
     uint32_t vector;
     uint32_t vbr;
 
+#ifdef BCM2712
+    if (unlikely(ctx->INTF.RESET))
+    {
+        ARMCode = 0;
+        return;
+    }
+#endif
+
     /* Find out requested IPL level based on ARM state and real IPL line */
     if (ctx->INTF.ARM_err)
     {
@@ -420,7 +454,19 @@ void ProcessIRQ(struct M68KState *ctx)
         }
         else if (ctx->INTF.PPC)
         {
+#ifdef PISTORM_ANY_MODEL
+            /*
+                PPC requests are shown to exec as PORTS (INTREQR bit 3, vectors.c), so
+                level 2 is raised only while INTEN and PORTS are enabled, as the chipset
+                would. The request stays latched in INTF.PPC and is delivered after
+                Enable(). The flag is set by the PPC core, so the gate is checked here
+                rather than when it is set.
+            */
+            if ((INT_shadow.INTENA & 0x4008) == 0x4008)
+                level = 2;
+#else
             level = 2;
+#endif
         }
 
         /* Now, if Higher-level interrupt was coming from Paula, report it */
@@ -436,6 +482,17 @@ void ProcessIRQ(struct M68KState *ctx)
         {
             int ipl_level;
 
+#ifdef PISTORM_CLASSIC
+            /*
+                The status register read is a bus access. With the PPC enabled, serialise
+                it with the PPC core first (ps_bus), then with the write buffer core
+                (bus_lock). This order matters: the PPC core waits for the write buffer
+                to drain while holding ps_bus, so bus_lock must never be held while
+                waiting for ps_bus.
+            */
+            if (unlikely(globals.ppc_enable))
+                ps_bus_lock();
+#endif
 #if PISTORM_WRITE_BUFFER
             while(__atomic_test_and_set(&bus_lock, __ATOMIC_ACQUIRE)) { __asm__ volatile("yield"); }
 #endif
@@ -445,6 +502,11 @@ void ProcessIRQ(struct M68KState *ctx)
 #if PISTORM_WRITE_BUFFER
             __atomic_clear(&bus_lock, __ATOMIC_RELEASE);
 #endif
+#ifdef PISTORM_CLASSIC
+            if (unlikely(globals.ppc_enable))
+                ps_bus_unlock();
+#endif
+
             /* Obtained IPL level higher than until now detected? */
             if (ipl_level > level)
             {
@@ -533,6 +595,14 @@ void InterpreterLoop()
             return;
         }
 #endif
+        /*
+            Attempting to execute code at odd address throws exception.
+        */
+        if (unlikely((PC & 1) != 0)) {
+            M68K_RaiseUnalignedPCException();
+            continue;
+        }
+
         /* 
             Small "improved" version of code below, saves register shuffling 
             done by gcc which does not handle the global register variables well
@@ -584,7 +654,16 @@ void TraceInterpreterLoop()
 #endif
         globals.trace_branch_flag = false;
 
+        /*
+            Attempting to execute code at odd address throws exception.
+        */
+        if (unlikely((PC & 1) != 0)) {
+            M68K_RaiseUnalignedPCException();
+            continue;
+        }
+
         uint32_t opcode;
+        uint32_t insn_address = PC;
         void (*code)(uint32_t);
         asm volatile(
             "ldrh	%w0, [%2]\n\t"
@@ -609,10 +688,10 @@ void TraceInterpreterLoop()
         {
             uint32_t tbits = getSR() & (SR_T0 | SR_T1);
             if (tbits == SR_T1) {
-                M68K_RaiseTraceException();
+                M68K_RaiseTraceException(insn_address);
                 traceTaken = true;
             } else if (tbits == SR_T0 && globals.trace_branch_flag) {
-                M68K_RaiseTraceException();
+                M68K_RaiseTraceException(insn_address);
                 traceTaken = true;
             }
         }
@@ -630,6 +709,8 @@ void JITLoop()
     struct M68KState *ctx = getCTX();
     struct List *cache = ICache;
     struct LRU* lru = &LRU;
+    HostChainSlot *slot = NULL;
+    uint64_t slot_epoch = 0;
 
     while(1)
     {
@@ -661,11 +742,31 @@ void JITLoop()
             M68K_LoadContext(ctx);
 
             /* Prepare ARM pointer in x12 */
-            ARMCode = unit->mt_ARMEntryPoint;
+            ARMCode = unit->mt_HostEntryPoint;
         }
+
+        /*
+            Previous unit was left through a chained exit. If the epoch has not changed since then
+            (the unit with the slot still exists) and the exit leads here, link it with this unit.
+        */
+        if (slot != NULL && slot_epoch == ctx->JIT_EPOCH && slot->cs_M68kAddress == PC)
+        {
+            slot->cs_HostEntry = (uintptr_t)ARMCode;
+            slot->cs_Epoch = slot_epoch;
+        }
+
+        uintptr_t entry = (uintptr_t)ARMCode;
 
         /* Call the code */
         ARMCode();
+
+        /* A chained exit which was not linked yet has left the address of its slot in x12 */
+        slot = NULL;
+        if ((uintptr_t)ARMCode != entry && ARMCode != NULL)
+        {
+            slot = GetChainSlot((uintptr_t)ARMCode);
+            slot_epoch = ctx->JIT_EPOCH;
+        }
 
         /* Check if any interrupts are pending, modify PC and stack if necessary */
         if (unlikely(ctx->INT64 != 0))
@@ -686,6 +787,10 @@ void JITLoopWithCRC32()
 {
     struct M68KState *ctx = getCTX();
     struct List *cache = ICache;
+
+    /* Every unit is verified before it is executed in this loop, no chaining is allowed */
+    ctx->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(ctx->JIT_EPOCH);
+    LRU_InvalidateAll();
 
     while(1)
     {
@@ -712,7 +817,7 @@ void JITLoopWithCRC32()
             node = M68K_GetTranslationUnit((uint16_t *)(uintptr_t)ctx->PC);
         }
 
-        ARMCode = node->mt_ARMEntryPoint;
+        ARMCode = node->mt_HostEntryPoint;
 
         M68K_LoadContext(ctx);
 
@@ -745,6 +850,16 @@ void MainLoop()
     /* The JIT loop is running forever */
     while(1)
     {
+#if defined(BCM2712) && defined(PISTORM)
+        if (unlikely(ctx->INTF.RESET)) {
+            extern void bcm2712_handle_kbreset(struct M68KState *ctx);
+            M68K_SaveContext(ctx);
+            bcm2712_handle_kbreset(ctx);
+            LRU_InvalidateAll();
+            setLastPC(0xffffffff);
+            M68K_LoadContext(ctx);
+        }
+#endif
 #ifndef PISTORM_ANY_MODEL
         if (unlikely(PC == 0)) {
             M68K_SaveContext(ctx);

@@ -24,6 +24,7 @@
 #include "RegisterAllocator.h"
 #include "version.h"
 #include "globals.h"
+#include "address_space.h"
 #include "logo/logo_emu68.h"
 #include "logo/logo_ppc.h"
 #include "logo/logo_pistorm.h"
@@ -31,6 +32,7 @@
 #include "ps_protocol.h"
 #endif
 
+bool first_map;
 void _start();
 void _boot();
 void move_kernel(intptr_t from, intptr_t to);
@@ -214,6 +216,10 @@ void put_char(uint8_t c)
 {
     if (framebuffer && pitch)
     {
+        /* Glyph cell: rows text_y*16+5 .. +15, pixels 4+text_x*8 .. +7. Drop anything outside the framebuffer. */
+        if (c >= 32 && ((text_y * 16 + 5 + 16) > fb_height || (4 + text_x * 8 + 8) > fb_width))
+            return;
+
         uint16_t *pos_in_image = (uint16_t*)((uintptr_t)framebuffer + (text_y * 16 + 5)* pitch);
         pos_in_image += 4 + text_x * 8;
 
@@ -247,7 +253,36 @@ void put_char(uint8_t c)
 static void __putc(void *data, char c)
 {
     (void)data;
-    put_char(c);
+    if (c != 0) {
+        put_char(c);
+    }
+}
+
+static void puts(const char *c)
+{
+    if (c)
+    {
+        while (*c)
+        {
+            __putc(NULL, *c++);
+        }
+    }
+}
+
+/* Height of an RLE logo, read from its header: width and height are 7-bit varints (bit 7 = more), as in rle_decode() */
+static uint32_t rle_logo_height(const uint8_t *logo_rle)
+{
+    uint32_t h = 0;
+
+    while (*logo_rle++ & 0x80);
+
+    while (1) {
+        h = (h << 7) | (*logo_rle & 0x7f);
+        if ((*logo_rle++ & 0x80) == 0)
+            break;
+    }
+
+    return h;
 }
 
 struct EmuLogo *rle_decode(uint8_t *logo_rle, uint32_t length)
@@ -408,18 +443,18 @@ void display_logo()
     switch(pistorm_model)
     {
         case PISTORM_MODEL_16:
-            kprintf_pc(__putc, NULL, "PiStorm16, ");
+            puts("PiStorm16, ");
             break;
         case PISTORM_MODEL_32:
-            kprintf_pc(__putc, NULL, "PiStorm32lite, ");
+            puts("PiStorm32lite, ");
             break;
     }
 #elif defined(PISTORM_CLASSIC)
-    kprintf_pc(__putc, NULL, "PiStorm Classic, ");
+    puts("PiStorm Classic, ");
 #endif
 #endif
     /* Print EMu68 version number and git sha. */
-    kprintf_pc(__putc, NULL, &VERSION_STRING[6]);
+    puts(&VERSION_STRING[6]);
     
     /* Reset test coordinates for further text printing (e.g. buptest) */
     text_x = 0;
@@ -441,8 +476,21 @@ uintptr_t top_of_ram;
 #include "ps_protocol.h"
 #endif
 
+// Combine consecutive device tree cells into a single 64-bit value
+static uint64_t read_cells(const uint32_t *cells, int count)
+{
+    uint64_t value = 0;
+
+    while (count-- > 0)
+    {
+        value = (value << 32) | BE32(*cells++);
+    }
+
+    return value;
+}
+
 // Helper function to map peripheral ranges
-void map_peripheral_ranges(char *node_name, uint32_t *start_map)
+void map_peripheral_ranges(char *node_name)
 {
     int is_scb = strcmp(node_name, "/scb") == 0;
 
@@ -461,33 +509,53 @@ void map_peripheral_ranges(char *node_name, uint32_t *start_map)
     int addr_bus_len = dt_get_property_value_u32(e, "#address-cells", 1, TRUE);
     int size_bus_len = dt_get_property_value_u32(e, "#size-cells", 1, TRUE);
 
-    int pos_abus = addr_bus_len - 1;
-    int pos_acpu = pos_abus + addr_cpu_len;
-    int pos_sbus = pos_acpu + size_bus_len;
+    const int entry_len = addr_bus_len + addr_cpu_len + size_bus_len;
 
-    while (len > 0)
+    for (; len > 0; len -= sizeof(uint32_t) * entry_len, ranges += entry_len)
     {
-        uint32_t addr_bus, addr_cpu;
-        uint32_t addr_len;
-
-        addr_bus = BE32(ranges[pos_abus]);
-        addr_cpu = BE32(ranges[pos_acpu]);
-        addr_len = BE32(ranges[pos_sbus]);
+        uint32_t *cpu_cells = ranges + addr_bus_len;
+        const uint64_t addr_bus = read_cells(ranges, addr_bus_len);
+        const uint64_t addr_cpu = read_cells(cpu_cells, addr_cpu_len);
+        const uint64_t addr_len = read_cells(cpu_cells + addr_cpu_len, size_bus_len);
+        uintptr_t virt = AS_INVALID;
 
         /* Ignore large identity mappings in /scb branch */
-        if(is_scb && addr_bus == addr_cpu)
+        if (is_scb && addr_bus == addr_cpu)
         {
-            len -= sizeof(int32_t) * (addr_bus_len + addr_cpu_len + size_bus_len);
-            ranges += addr_bus_len + addr_cpu_len + size_bus_len;
             continue;
         }
 
-        mmu_map(addr_cpu, *start_map << 21, addr_len,
+        /* The allocator takes 32-bit sizes, reject anything exceeding its window */
+        if (addr_len <= AS_SIZE)
+        {
+            if (first_map) {
+                virt = addressSpaceAllocFixed(0xf2000000, addr_len, e->on_name);
+                first_map = false;
+            } else {
+                virt = addressSpaceAlloc(addr_len, e->on_name);
+            }
+        }
+
+        if (virt == AS_INVALID)
+        {
+            kprintf("[BOOT] FATAL: No address space for %s range, cpu: %08x%08x, len: %08x%08x\n", e->on_name,
+                    (uint32_t)(addr_cpu >> 32), (uint32_t)addr_cpu, (uint32_t)(addr_len >> 32), (uint32_t)addr_len);
+            continue;
+        }
+
+        mmu_map(addr_cpu, virt, addr_len,
                 MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 
-        kprintf("bus: %08x, cpu: %08x, len: %08x\n", addr_bus, addr_cpu, addr_len);
+        kprintf("bus: %08x%08x, cpu: %08x%08x, virt: %08x, len: %08x\n",
+                (uint32_t)(addr_bus >> 32), (uint32_t)addr_bus, (uint32_t)(addr_cpu >> 32), (uint32_t)addr_cpu,
+                (uint32_t)virt, (uint32_t)addr_len);
 
-        ranges[pos_acpu] = BE32(*start_map << 21);
+        /* Store the new CPU address. It is always 32-bit, so clear all upper cells */
+        for (int i = 0; i < addr_cpu_len - 1; i++)
+        {
+            cpu_cells[i] = 0;
+        }
+        cpu_cells[addr_cpu_len - 1] = BE32((uint32_t)virt);
 
         #if 0
         if (addr_bus == 0x40000000) {
@@ -495,23 +563,23 @@ void map_peripheral_ranges(char *node_name, uint32_t *start_map)
             local_intc_base = *start_map << 21;
         }
         #endif
-
-        // Round up length to nearest 2 MiB and calculate addend for next mapping
-        uint32_t addend = (addr_len + (1 << 21) - 1) >> 21;
-        
-        *start_map += addend;
-
-        len -= sizeof(int32_t) * (addr_bus_len + addr_cpu_len + size_bus_len);
-        ranges += addr_bus_len + addr_cpu_len + size_bus_len;
     }
 }
 
 /* Helper to clamp and map PCIe MMIO window and publish DT properties */
-static void map_pcie_mmio_window(uint32_t *start_map)
+static void map_pcie_mmio_window()
 {
     /* Resolve PCIe node via alias pcie0 */
     of_node_t *pcie = NULL;
     of_node_t *aliases = dt_find_node("/aliases");
+    of_node_t *emu68 = dt_find_node("/emu68");
+    uintptr_t pcie_window_size = 0x04000000;
+
+    /* The window size is clamped to 64MB or whatever user specified to Emu68 */
+    if (emu68) {
+        pcie_window_size = dt_get_property_value_u32(emu68, "pcie-window-size", 0x04000000u, 0);
+    }
+
     if (aliases)
     {
         of_property_t *ap = dt_find_property(aliases, "pcie0");
@@ -552,6 +620,8 @@ static void map_pcie_mmio_window(uint32_t *start_map)
         if (is_mem32 && !is_prefetch)
         {
             uint64_t phys;
+            uintptr_t virt;
+
             if (addr_cpu_len >= 2)
             {
                 phys = BE32(ranges[addr_bus_len + addr_cpu_len - 2]);
@@ -563,29 +633,23 @@ static void map_pcie_mmio_window(uint32_t *start_map)
                 break;
             }
 
-            /* Clamp size to 64 MiB */
-            const uint32_t map_size = 0x04000000u;
             if (size_bus_len >= 2) {
                 ranges[addr_bus_len + addr_cpu_len + size_bus_len - 2] = 0;
             }
-            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(map_size);
+            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(pcie_window_size);
 
-            /* Map into low virtual 0xF2xxxxxx area - it must fit below 0xff00xxxx which is Zorro3 config space */
-            if (*start_map + (map_size >> 21) >= 0xff0 / 2)
+            virt = addressSpaceAlloc(pcie_window_size, pcie->on_name);
+            if (virt == 0)
             {
                 kprintf("[PCIE] FATAL: Out of low-virt address space for PCIe MMIO!\n");
                 break;
             }
 
-            uintptr_t virt = (uintptr_t)(*start_map << 21);
-            *start_map += map_size >> 21;
-            kprintf("[PCIE] Next low-virt addr: %08x\n", (*start_map) << 21);
-
-            mmu_map(phys, virt, (uintptr_t)map_size,
+            mmu_map(phys, virt, (uintptr_t)pcie_window_size,
                     MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
 
             kprintf("[PCIE] MMIO: phys=%08x%08x virt=%08x size=%08x\n",
-                    (uint32_t)(phys >> 32), (uint32_t)phys, (uint32_t)virt, (uint32_t)map_size);
+                    (uint32_t)(phys >> 32), (uint32_t)phys, (uint32_t)virt, (uint32_t)pcie_window_size);
 
             /* Expose phys/virt/size as emu68-specific properties for the guest */
             uint32_t buf64[2];
@@ -596,7 +660,7 @@ static void map_pcie_mmio_window(uint32_t *start_map)
             buf64[0] = BE32(virt);
             dt_add_property(pcie, "emu68,pci-mmio-virt", buf64, sizeof(buf64[0]));
 
-            buf64[0] = BE32(map_size);
+            buf64[0] = BE32(pcie_window_size);
             dt_add_property(pcie, "emu68,pci-mmio-size", buf64, sizeof(buf64[0]));
 
             /* Only adjust/map the first non-prefetchable mem32 window */
@@ -610,15 +674,19 @@ static void map_pcie_mmio_window(uint32_t *start_map)
 
 void platform_init()
 {
-    uint32_t start_map = 0xf20 / 2;
+    /* 
+        Compatibility fix - the first address mapping is enforced at 0xf2000000 base,
+        because way too many drivers depend on that - it shall change in future though.
+    */
+    first_map = true;
 
     /*
         Prepare mapping for peripherals. Use and update the data from device tree here
         All peripherals are mapped in the lower 4G address space so that they can be
         accessed from m68k.
     */
-    map_peripheral_ranges("/soc", &start_map);
-    map_peripheral_ranges("/scb", &start_map);
+    map_peripheral_ranges("/soc");
+    map_peripheral_ranges("/scb");
 
     /* 
         Map PCIe MMIO window if PCIe is present.
@@ -627,7 +695,7 @@ void platform_init()
         The mapping in ranges remains using physical address.
         The PCIe driver needs both the physical and virtual address.
     */
-    map_pcie_mmio_window(&start_map);
+    map_pcie_mmio_window();
 }
 
 void platform_post_init()
@@ -1252,15 +1320,18 @@ void platform_report_stealth()
 
         /* Get the logo height for stealth mode. Assume PiStorm */
         uint32_t logo_h = 10;
-        logo_h += (logo_emu68[2] << 8) + logo_emu68[3];
-        logo_h += logo_pistorm[2] << 8 | logo_pistorm[3];
+        logo_h += rle_logo_height(logo_emu68);
+        logo_h += rle_logo_height(logo_pistorm);
 
         uint32_t start_y = (sz.height + logo_h) / 2;
         
-        text_y = start_y / 16;
+        /* start_y is the bottom edge of the logo block; round up so the text row starts below it */
+        text_y = (start_y + 15) / 16;
         text_x = (sz.width - 20 * 8) / 16;
 
-        kprintf_pc(__putc, NULL, "!!! STEALTH MODE !!!");
+        kprintf("[BOOT] Stealth text at column %d, row %d (logo_h %d, display %dx%d)\n", text_x, text_y, logo_h, sz.width, sz.height);
+
+        puts("!!! STEALTH MODE !!!");
 
         text_x = last_x;
         text_y = last_y;

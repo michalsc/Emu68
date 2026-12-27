@@ -9,7 +9,7 @@
 #define PS_PROTOCOL_IMPL
 
 #include <stdint.h>
-
+#include <emu68/stats.h>
 #include "config.h"
 #include "support.h"
 #include "tlsf.h"
@@ -17,6 +17,7 @@
 #include "M68k.h"
 #include "cache.h"
 #include "intc.h"
+#include "globals.h"
 
 volatile unsigned int *gpio;
 volatile unsigned int *gpclk;
@@ -796,8 +797,13 @@ extern int board_idx;
 extern uint32_t overlay;
 volatile int ignore_reset = 0;
 
+extern void PPC_PauseForReset(void);
+extern void PPC_ResumeAfterReset(void);
+
 void ps_pulse_reset()
 {
+    PPC_PauseForReset();
+
     /* Wait until RESET line is free */
     while ((LE32(*(gpio + 13)) & (1 << PIN_RESET)) == 0) {
         asm volatile("yield");
@@ -815,6 +821,8 @@ void ps_pulse_reset()
 
     usleep(10000);
     ignore_reset = 0;
+
+    PPC_ResumeAfterReset();
 }
 
 void ps_send_reset()
@@ -875,6 +883,9 @@ void ps_housekeeper()
     for(;;) {
         if (housekeeper_enabled)
         {
+#if EMU68_HOUSEKEEPER_STATS
+            CheckStats();
+#endif
             uint32_t pin = LE32(*(gpio + 13));
             __m68k_state->INTF.IPL = (pin & (1 << PIN_IPL_ZERO)) ? 0 : 1;
 
@@ -919,6 +930,25 @@ struct WriteRequest *wr_buffer;
 volatile uint32_t wr_head;
 volatile uint32_t wr_tail;
 volatile unsigned char bus_lock = 0;
+
+/*
+    Set by wb_task() once it runs. Until then, and on every core other than the
+    m68k core (core 0), writes go directly to the bus. The ring is single producer,
+    so only the m68k core may push.
+*/
+volatile uint8_t wb_active = 0;
+
+static inline int wb_use(void)
+{
+    uint64_t mpidr;
+
+    if (!__atomic_load_n(&wb_active, __ATOMIC_ACQUIRE))
+        return 0;
+
+    __asm__ volatile("mrs %0, MPIDR_EL1" : "=r"(mpidr));
+
+    return (mpidr & 3) == 0;
+}
 
 void wb_push(uint32_t address, uint32_t value, uint8_t size)
 {
@@ -1010,6 +1040,8 @@ void wb_task()
 #if PISTORM_WRITE_BUFFER
     kprintf("[WBACK] Write buffer activated\n");
 
+    __atomic_store_n(&wb_active, 1, __ATOMIC_RELEASE);
+
     while(1) {
         struct WriteRequest req = wb_peek();
 
@@ -1038,6 +1070,14 @@ void wb_task()
             ticksleep(CHIPSET_DELAY);
         }
 #endif
+        /*
+            With the PPC enabled, an empty ring hands the bus over to the core holding
+            ps_bus (see ps_bus_lock.h). GPIO is Device-nGnRE, so complete the posted
+            writes before the ring is seen empty.
+        */
+        if (globals.ppc_enable)
+            __asm__ volatile("dsb st" ::: "memory");
+
         __atomic_clear(&bus_lock, __ATOMIC_RELEASE);
 
         wb_pop();
@@ -1050,15 +1090,18 @@ void wb_task()
 void ps_write_8(unsigned int address, unsigned int data)
 {
 #if PISTORM_WRITE_BUFFER
-    if (address < 0xa00000)
+    if (wb_use())
     {
         wb_push(address, data, 1);
+        if (address >= 0xa00000)
+            wb_waitfree();
+        cache_invalidate_range(ICACHE, address, 1);
+        return;
     }
-    else {
-        wb_push(address, data, 1);
-        wb_waitfree();
-    }
-#else
+
+    /* Direct access must not overtake writes the m68k core has queued */
+    wb_waitfree();
+#endif
     ps_write_8_int(address, data);
 #if CIA_DELAY
     if (address >= 0xbf0000 && address <= 0xbfffff) {
@@ -1070,22 +1113,24 @@ void ps_write_8(unsigned int address, unsigned int data)
         ticksleep(CHIPSET_DELAY);
     }
 #endif
-#endif
     cache_invalidate_range(ICACHE, address, 1);
 }
 
 void ps_write_16(unsigned int address, unsigned int data)
 {
 #if PISTORM_WRITE_BUFFER
-    if (address < 0xa00000)
+    if (wb_use())
     {
         wb_push(address, data, 2);
+        if (address >= 0xa00000)
+            wb_waitfree();
+        cache_invalidate_range(ICACHE, address, 2);
+        return;
     }
-    else {
-        wb_push(address, data, 2);
-        wb_waitfree();
-    }
-#else
+
+    /* Direct access must not overtake writes the m68k core has queued */
+    wb_waitfree();
+#endif
     check_blit_active(address, 2);
     ps_write_16_int(address, data);
 #if CIA_DELAY
@@ -1098,22 +1143,24 @@ void ps_write_16(unsigned int address, unsigned int data)
         ticksleep(CHIPSET_DELAY);
     }
 #endif
-#endif
     cache_invalidate_range(ICACHE, address, 2);
 }
 
 void ps_write_32(unsigned int address, unsigned int data)
 {
 #if PISTORM_WRITE_BUFFER
-    if (address < 0xa00000)
+    if (wb_use())
     {
         wb_push(address, data, 4);
+        if (address >= 0xa00000)
+            wb_waitfree();
+        cache_invalidate_range(ICACHE, address, 4);
+        return;
     }
-    else {
-        wb_push(address, data, 4);
-        wb_waitfree();
-    }
-#else
+
+    /* Direct access must not overtake writes the m68k core has queued */
+    wb_waitfree();
+#endif
     check_blit_active(address, 4);
     ps_write_32_int(address, data);
 #if CIA_DELAY
@@ -1125,7 +1172,6 @@ void ps_write_32(unsigned int address, unsigned int data)
     if (address >= 0xa00000) {
         ticksleep(CHIPSET_DELAY);
     }
-#endif
 #endif
     cache_invalidate_range(ICACHE, address, 4);
 }
@@ -1229,8 +1275,10 @@ void putByte(void *io_base, char chr);
 static void __putc(void *data, char c)
 {
     (void)data;
-    putByte(data, c);
-    put_char(c);
+    if (c != 0) {
+        putByte(data, c);
+        put_char(c);
+    }
 }
 
 static uint32_t _seed;

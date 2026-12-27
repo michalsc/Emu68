@@ -99,6 +99,115 @@ SupervisorCheck::~SupervisorCheck()
     }
 }
 
+/*
+    PowerPC 750 raises the program exception for every SPR (or TBR) it does not know. Emu68 does
+    the same, regardless of the privilege level.
+
+    The functions below return true for registers which are either implemented by Emu68, or exist
+    in PowerPC 750. The latter do not raise an exception even if they are not implemented: such
+    registers read as zero, writes to them are ignored.
+*/
+static bool isReadableSPR(uint32_t spr)
+{
+    switch (spr) {
+        case 1:             /* XER */
+        case 8:             /* LR */
+        case 9:             /* CTR */
+        case 18:            /* DSISR */
+        case 19:            /* DAR */
+        case 22:            /* DEC */
+        case 25:            /* SDR1 - not implemented */
+        case 26:            /* SRR0 */
+        case 27:            /* SRR1 */
+        case 272 ... 279:   /* SPRG0..SPRG7 */
+        case 282:           /* EAR - not implemented */
+        case 287:           /* PVR */
+        case 528 ... 543:   /* IBAT0..IBAT3, DBAT0..DBAT3 - not implemented */
+        case 900 ... 906:   /* Emu68 counters */
+        case 916 ... 921:   /* Emu68 JIT status and control */
+        case 936 ... 943:   /* Performance monitor, user access - not implemented */
+        case 944:           /* BASE */
+        case 952 ... 959:   /* Performance monitor - not implemented */
+        case 1008:          /* HID0 - not implemented */
+        case 1009:          /* HID1 - not implemented */
+        case 1010:          /* IABR - not implemented */
+        case 1013:          /* DABR - not implemented */
+        case 1017:          /* L2CR - not implemented */
+        case 1019:          /* ICTC - not implemented */
+        case 1020 ... 1022: /* THRM1..THRM3 - not implemented */
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool isWritableSPR(uint32_t spr)
+{
+    switch (spr) {
+        case 284:           /* TBL - not implemented */
+        case 285:           /* TBU - not implemented */
+            return true;
+        case 900 ... 906:   /* Read only on user level, there is no such register for mtspr */
+        case 936 ... 943:
+            return false;
+        default:
+            /* Writes to privileged read only registers are ignored, as for PVR in PowerPC 750 */
+            return isReadableSPR(spr);
+    }
+}
+
+/*
+    Raise program exception at the current instruction and end the unit. No register may be mapped
+    for the instruction before, otherwise its target would be modified.
+*/
+int emitIllegalInstruction(PPCTranslatorContext *tc)
+{
+    tc->flushPC();
+    tc->emitException(0x700);
+    tc->emitStop();
+
+    return 1;
+}
+
+/*
+    eciwx and ecowx. There is no external device and EAR[E] is always 0, therefore both raise
+    DSI exception, as PowerPC does in that case.
+*/
+int externalControl(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    /* Sanity check */
+    if (opcode & 1) return -1;
+
+    uint8_t ra = (opcode >> 16) & 31;
+    uint8_t rb = (opcode >> 11) & 31;
+    bool store = ((opcode >> 1) & 0x3ff) == 438;
+
+    {
+        GPR reg_rb = tc->mapGPRForRead(rb);
+        GPR ctx = tc->getCTX();
+        GPR tmp = GPR::allocate();
+
+        if (ra == 0) {
+            tc->emit(mov_reg(tmp, reg_rb));
+        } else {
+            tc->emit(add_reg(tmp, tc->mapGPRForRead(ra), reg_rb, LSL, 0));
+        }
+
+        tc->emit({
+            str_offset(ctx, tmp, __builtin_offsetof(PPCState, DAR)),
+            /* Bit 11: EAR[E] was 0, bit 6: store */
+            mov_immed_u16(tmp, store ? 0x0210 : 0x0010, 1),
+            str_offset(ctx, tmp, __builtin_offsetof(PPCState, DSISR))
+        });
+    }
+
+    tc->flushPC();
+    tc->emitException(0x300);
+    tc->emitStop();
+
+    return 1;
+}
+
 int mftb(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */
@@ -110,7 +219,7 @@ int mftb(PPCTranslatorContext *tc, uint32_t opcode)
     /* tbr is a split field, fix it */
     tbr = ((tbr >> 5) & 0x1f) | ((tbr & 0x1f) << 5);
 
-    if (tbr != 268 && tbr != 269) return -1;
+    if (tbr != 268 && tbr != 269) return emitIllegalInstruction(tc);
 
     GPR reg_rd = tc->mapGPRForWrite(rd);
     GPR tmp = GPR::allocate();
@@ -186,6 +295,8 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
     /* tbr is a split field, fix it */
     spr = ((spr >> 5) & 0x1f) | ((spr & 0x1f) << 5);
 
+    if (!isWritableSPR(spr)) return emitIllegalInstruction(tc);
+
     GPR reg_rs = tc->mapGPRForRead(rs);
 
     if (spr & 0x10) {
@@ -249,11 +360,11 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, SPRG[7])));
                 break;
             case 920:   /* JIT_CONTROL */
-                kprintf("[PPC] JIT_CONTROL written to, need update\n");
+                //kprintf("[PPC] JIT_CONTROL written to, need update\n");
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, JIT_CONTROL)));
                 break;
             case 921:   /* JIT_CONTROL_2 */
-                kprintf("[PPC] JIT_CONTROL2 written to, need update\n");
+                //kprintf("[PPC] JIT_CONTROL2 written to, need update\n");
                 tmp2 = GPR::allocate();
                 tc->emit({
                     /* Test if topmost bit was set, if not, skip causing m68k interrupt */
@@ -261,7 +372,7 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                         ldr64_offset(ctx, tmp, __builtin_offsetof(PPCState, M68K_FLAG)),
                         mov_immed_u16(tmp2, 255, 0),
                         strb_offset(tmp, tmp2, 0),
-                        dmb_ish(),
+                        dsb_ishst(),
                         sev(),
                     and_immed(tmp, reg_rs, 31, 0),
                     str_offset(ctx, tmp, __builtin_offsetof(PPCState, JIT_CONTROL2))
@@ -269,6 +380,8 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                 break;
             case 944:   /* BASE */
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, BASEREG)));
+                break;
+            default:    /* Read only or not implemented, ignore */
                 break;
         }
 
@@ -315,6 +428,8 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
     uint8_t rd = (opcode >> 21) & 31;
     /* tbr is a split field, fix it */
     spr = ((spr >> 5) & 0x1f) | ((spr & 0x1f) << 5);
+
+    if (!isReadableSPR(spr)) return emitIllegalInstruction(tc);
 
     if (spr & 0x10)
     {
@@ -391,6 +506,9 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 944:   /* BASE */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, BASEREG)));
                 break;
+            default:    /* Not implemented, reads as zero */
+                tc->emit(mov_immed_u16(reg_rd, 0, 0));
+                break;
         }
 
         tc->advancePC(4);
@@ -450,9 +568,23 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 904: /* CNTFRQ - Decrementer counter frequency */
                 tc->emit(mrs(reg_rd, sys_CNTFRQ_EL0));
                 break;
-                
-            default:
-                return -1;
+            case 905: /* IDLELO - lower 32 bits of the time spent in wait/waitrsv (CNTPCT ticks) */
+                tmp = GPR::allocate();
+                tc->emit({
+                    ldr64_offset(tc->getCTX(), tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+                    mov_reg(reg_rd, tmp)
+                });
+                break;
+            case 906: /* IDLEHI - higher 32 bits of the time spent in wait/waitrsv (CNTPCT ticks) */
+                tmp = GPR::allocate();
+                tc->emit({
+                    ldr64_offset(tc->getCTX(), tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+                    lsr64(reg_rd, tmp, 32)
+                });
+                break;
+            default:    /* Not implemented, reads as zero */
+                tc->emit(mov_immed_u16(reg_rd, 0, 0));
+                break;
         }
     }
 
@@ -520,9 +652,11 @@ int tw(PPCTranslatorContext *tc, uint32_t opcode)
         locations[number_of_cases++] = tc->tc_CodePtr - 1;
     }
 
-    uint32_t *exit_code_start = tc->tc_CodePtr;
+    /* The exception path is executed conditionally, it must not change state of the main path */
+    uint32_t *exit_code_start = tc->save();
     tc->emitException(0x700);
-    uint32_t *exit_code_end = tc->tc_CodePtr;
+    uint32_t *exit_code_end = tc->restore();
+    tc->tc_CodePtr = exit_code_end;
 
     /* Insert additional exit points */
     for (int i=0; i < number_of_cases; i++) {
@@ -611,9 +745,11 @@ int twi(PPCTranslatorContext *tc, uint32_t opcode)
         locations[number_of_cases++] = tc->tc_CodePtr - 1;
     }
 
-    uint32_t *exit_code_start = tc->tc_CodePtr;
+    /* The exception path is executed conditionally, it must not change state of the main path */
+    uint32_t *exit_code_start = tc->save();
     tc->emitException(0x700);
-    uint32_t *exit_code_end = tc->tc_CodePtr;
+    uint32_t *exit_code_end = tc->restore();
+    tc->tc_CodePtr = exit_code_end;
 
     /* Insert additional exit points */
     for (int i=0; i < number_of_cases; i++) {
@@ -640,23 +776,35 @@ int wait(PPCTranslatorContext *tc, uint32_t opcode)
     if (opcode & 0x039ff801) return -1;
 
     uint8_t wc = (opcode >> 21) & 3;
+    GPR timereg = GPR::allocate();
+    GPR tmp = GPR::allocate();
+    GPR ctx = tc->getCTX();
+    
+    tc->emit(mrs(timereg, sys_CNTPCT_EL0));
 
     switch (wc) {
         case 0: {
-            GPR ctx = tc->getCTX();
             GPR base = GPR::allocate();
-            GPR tmp = GPR::allocate();
             tc->emit({
                 add64_immed(base, ctx, __builtin_offsetof(PPCState, INT64)),
                 ldxr64(base, tmp),
-                cbnz(tmp, 3),
+                cbnz_64(tmp, 3),
                 wfe(),
-                b(-3)
+                b(-3),
+
+                /* Account the time spent waiting, as for waitrsv below */
+                mrs(tmp, sys_CNTPCT_EL0),
+                sub64_reg(timereg, tmp, timereg, LSL, 0),
+                ldr64_offset(ctx, tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+                add64_reg(timereg, timereg, tmp, LSL, 0),
+                str64_offset(ctx, timereg, __builtin_offsetof(PPCState, IDLE_TIME))
             });
             tc->advancePC(4);
             tc->flushPC();
             tc->emitStop();
-            break; 
+
+            /* PC is already advanced and flushed, do not advance it again below */
+            return 1;
         }
         case 1: /* waitrsv: wait until the reservation (exclusive monitor) is lost */
             tc->emit(wfe());
@@ -664,6 +812,14 @@ int wait(PPCTranslatorContext *tc, uint32_t opcode)
         default:
             return -1;
     }
+
+    tc->emit({
+        mrs(tmp, sys_CNTPCT_EL0),
+        sub64_reg(timereg, tmp, timereg, LSL, 0),
+        ldr64_offset(ctx, tmp, __builtin_offsetof(PPCState, IDLE_TIME)),
+        add64_reg(timereg, timereg, tmp, LSL, 0),
+        str64_offset(ctx, timereg, __builtin_offsetof(PPCState, IDLE_TIME))
+    });
 
     tc->advancePC(4);
 
@@ -702,6 +858,7 @@ int icbi(PPCTranslatorContext *tc, uint32_t opcode)
     /* Sanity check */
     if (opcode & 0x03e00001) return -1;
 
+    GPR ctx = tc->getCTX();
     GPR base = GPR::allocate();
     GPR cnt = GPR::allocate();
     GPR fill = GPR::allocate();
@@ -730,8 +887,8 @@ int icbi(PPCTranslatorContext *tc, uint32_t opcode)
         b_cc(A64_CC_NE, -2),
 
         /* Upper base bits are still valid, update lower ones */
-        movk_immed_u16(base, (uint16_t)(uintptr_t)cache.allocLoc(), 0),
-        movk_immed_u16(base, (uint16_t)((uintptr_t)cache.allocLoc() >> 16), 1),
+        movk64_immed_u16(base, (uint16_t)(uintptr_t)cache.allocLoc(), 0),
+        movk64_immed_u16(base, (uint16_t)((uintptr_t)cache.allocLoc() >> 16), 1),
 
         /* Load counter, we clear 4 items with one stp */
         mov_immed_u16(cnt, EMU68_LRU_SET_COUNT / 4, 0),
@@ -741,13 +898,11 @@ int icbi(PPCTranslatorContext *tc, uint32_t opcode)
         subs_immed(cnt, cnt, 1),
         b_cc(A64_CC_NE, -2),
 
-        /* Clear last PC value so that a short path in JIT loop is avoided, fill register is already there */
-        mov_reg_to_simd(CTX_LAST_PC, fill),
-
-        /* Last but not least - increase epoch */
-        mov_simd_to_reg(cnt, EPOCH),
-        add_immed(cnt, cnt, 1),
-        mov_reg_to_simd(EPOCH, cnt),
+        /* Last but not least - increase epoch, same as JIT_EPOCH_NEXT_UNITS */
+        ldr64_offset(ctx, cnt, __builtin_offsetof(PPCState, JIT_EPOCH)),
+        orr64_immed(cnt, cnt, 32, 0, 1),
+        add64_immed(cnt, cnt, 1),
+        str64_offset(ctx, cnt, __builtin_offsetof(PPCState, JIT_EPOCH)),
     });
 
     tc->advancePC(4);
@@ -971,8 +1126,15 @@ int dcbi(PPCTranslatorContext *tc, uint32_t opcode)
         tc->emit(add_reg(base, reg_ra, reg_rb, LSL, 0));
     }
 
+    /*
+        The host cache line is 64 bytes, the PowerPC one 32. A plain DC IVAC would
+        discard dirty data in the neighbouring 32 bytes, which a real PowerPC never
+        touches, so the line is written back before it is invalidated. This differs
+        from a real dcbi only in that modified data in the block itself reaches
+        memory instead of being discarded.
+    */
     tc->emit({
-        dc_ivac(base)
+        dc_civac(base)
     });
     
     tc->advancePC(4);

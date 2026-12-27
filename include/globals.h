@@ -48,6 +48,8 @@ struct Globals
 
     // Debug port address
     uint32_t debug_port_addr;
+    // WinUAE putmsg-alike port address;
+    uint32_t putmsg_port_addr;
 };
 
 #ifndef __cplusplus

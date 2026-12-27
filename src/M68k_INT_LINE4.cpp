@@ -325,6 +325,8 @@ void RTD(uint32_t)
 void NOP(uint32_t)
 {
     advancePC(2);
+    /* Same as EMIT_NOP: NOP synchronises like on a 68040 */
+    __asm__ volatile("dsb sy" ::: "memory");
     globals.trace_branch_flag = true;
 }
 
@@ -490,7 +492,7 @@ void MOVEC(uint32_t opcode)
                             if (dn & 0x40000000) ctx->INTF.PPC = 0;
                             if (dn & 0x80000000) {
                                 *ctx->PPC_EE_FLAG = 255;
-                                asm volatile("sev":::"memory");
+                                asm volatile("dsb ishst; sev":::"memory");
                             }                                       break;
                 default:    raiseException(VECTOR_ILLEGAL_INSTRUCTION, ExceptionFrameFormat::FORMAT_0, 0, 0);
                                                                     return;
@@ -571,6 +573,7 @@ void DIVU_L(uint32_t)
     uint32_t _src = loadFromEA<Mode, Reg, uint32_t>();
 
     if (_src == 0) {
+        SR &= ~SR_Calt;
         raiseException(VECTOR_DIVIDE_BY_ZERO, ExceptionFrameFormat::FORMAT_2, orig_PC, 0);
     } else {
         /* DIVS */

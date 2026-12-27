@@ -120,10 +120,10 @@ double const __attribute__((used)) FPUConstants[128] = {
     [C_10P64] =     1E64,               /* Official */
     [C_10P128] =    1E128,              /* Official */
     [C_10P256] =    1E256,              /* Official */
-    [C_10P512] =    0x1.fffffep+127f,           /* Official 1E512 - too large for double! */
-    [C_10P1024] =   0x1.fffffep+127f,           /* Official 1E1024 - too large for double! */
-    [C_10P2048] =   0x1.fffffep+127f,           /* Official 1E2048 - too large for double! */
-    [C_10P4096] =   0x1.fffffep+127f,           /* Official 1E4096 - too large for double! */
+    [C_10P512] =    __builtin_inf(),            /* Official 1E512 - too large for double: +inf */
+    [C_10P1024] =   __builtin_inf(),            /* Official 1E1024 - too large for double: +inf */
+    [C_10P2048] =   __builtin_inf(),            /* Official 1E2048 - too large for double: +inf */
+    [C_10P4096] =   __builtin_inf(),            /* Official 1E4096 - too large for double: +inf */
 
     [C_TWO54] =     1.80143985094819840000e+16,
     [C_LN2HI] =     6.93147180369123816490e-01,
@@ -170,6 +170,42 @@ double PackedToDouble(packed_t value)
     ret = ret * exp10(exp);
 
     return ret;
+}
+
+/*
+    FREM and FMOD: remainder of dst / src with quotient rounded to the nearest integer or towards zero,
+    respectively. The quotient is returned in the format of FPSR quotient byte: sign in bit 7 and seven
+    least significant bits of the magnitude.
+*/
+static inline struct rq FPU_Remainder(double dst, double src, int round_to_zero)
+{
+    struct rq result = remquo(dst, src);
+    uint32_t quotient = __builtin_abs((int32_t)result.quo);
+
+    /* If the quotient was rounded up, the remainder has different sign than dst. Step one back then */
+    if (round_to_zero && ((result.rem < 0.0 && dst > 0.0) || (result.rem > 0.0 && dst < 0.0)))
+    {
+        result.rem += __builtin_copysign(src, dst);
+        quotient--;
+    }
+
+    result.quo = quotient & 0x7f;
+
+    /* The sign has to be taken from operands, remquo does not provide it if the quotient is zero */
+    if (!__builtin_signbit(dst) != !__builtin_signbit(src))
+        result.quo |= 0x80;
+
+    return result;
+}
+
+struct rq FPU_FREM(double dst, double src)
+{
+    return FPU_Remainder(dst, src, 0);
+}
+
+struct rq FPU_FMOD(double dst, double src)
+{
+    return FPU_Remainder(dst, src, 1);
 }
 
 packed_t DoubleToPacked(double value, int k)
@@ -1854,7 +1890,8 @@ void __clear_cache(void *begin, void *end);
 
 #define MAX_EPILOGUE_LENGTH 256
 uint32_t icache_epilogue[MAX_EPILOGUE_LENGTH];
-uint32_t EPOCH;
+
+extern struct M68KState *__m68k_state;
 
 void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t *arm_pc)
 {
@@ -1894,7 +1931,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
 
     LRU_InvalidateAll();
 
-    EPOCH++;
+    __m68k_state->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(__m68k_state->JIT_EPOCH);
 
 #if 0
     /* Get the scope */
@@ -1914,10 +1951,10 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                 {
                     // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                     // verify block checksum and eventually discard it
-                    uintptr_t e = (uintptr_t)u->mt_ARMEntryPoint;
+                    uintptr_t e = (uintptr_t)u->mt_HostEntryPoint;
                     e &= 0x00ffffffffffffffULL;
                     e |= 0xaa00000000000000ULL;
-                    u->mt_ARMEntryPoint = (void*)e;
+                    u->mt_HostEntryPoint = (void*)e;
                 }
                 else
                 {
@@ -1948,10 +1985,10 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                 {
                     // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                     // verify block checksum and eventually discard it
-                    uintptr_t e = (uintptr_t)u->mt_ARMEntryPoint;
+                    uintptr_t e = (uintptr_t)u->mt_HostEntryPoint;
                     e &= 0x00ffffffffffffffULL;
                     e |= 0xaa00000000000000ULL;
-                    u->mt_ARMEntryPoint = (void*)e;
+                    u->mt_HostEntryPoint = (void*)e;
                 }
                 else
                 {
@@ -1973,7 +2010,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                     ForeachNode(&LRU, n)
                     {
                         uintptr_t uptr = ((uintptr_t)n - __builtin_offsetof(struct M68KTranslationUnit, mt_LRUNode));
-                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_ARMEntryPoint);
+                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_HostEntryPoint);
 
                         // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                         // verify block checksum and eventually discard it
@@ -2000,7 +2037,7 @@ void *invalidate_instruction_cache(uintptr_t target_addr, uint16_t *pc, uint32_t
                     ForeachNode(&LRU, n)
                     {
                         uintptr_t uptr = ((uintptr_t)n - __builtin_offsetof(struct M68KTranslationUnit, mt_LRUNode));
-                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_ARMEntryPoint);
+                        uptr += __builtin_offsetof(struct M68KTranslationUnit, mt_HostEntryPoint);
 
                         // Weak cflush. Generate invalid entry address instead of flushing. Fault handler will
                         // verify block checksum and eventually discard it
@@ -2173,9 +2210,16 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             EMIT_GetFPUFlags(ctx, fpsr);
         }
     }
-    /* FNOP as well as FBF.W to *any* target */
-    else if (opcode == 0xf280)
+    /*
+        FNOP as well as FBF/FBSF (.W and .L) to *any* target. These never branch.
+        They must not reach the FBcc code below: there F maps to A64_CC_NV, and
+        on AArch64 a b.nv is taken unconditionally.
+    */
+    else if ((opcode & 0xffaf) == 0xf280)
     {
+        if (opcode & 0x0040)    /* 32-bit displacement */
+            ext_count++;
+
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
         ctx->tc_M68kCodePtr += ext_count;
         EMIT_FlushPC(ctx);
@@ -2421,6 +2465,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         tmpptr = ctx->tc_CodePtr - 1;
 
         branch_target += branch_offset - local_pc_off;
+        uint16_t *other_pc;
 
         /* Insert the branch non-taken case here */
         if (!take_branch)
@@ -2446,6 +2491,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 EMIT_LoadImmediate(ctx, 0, local_pc_off_16);
                 EMIT(ctx, add_reg(REG_PC, REG_PC, 0, LSL, 0));
             }
+
+            other_pc = (uint16_t *)branch_target;
         }
         else
         {
@@ -2458,6 +2505,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 EMIT(ctx, add_reg(REG_PC, REG_PC, 0, LSL, 0));
             }
 
+            other_pc = ctx->tc_M68kCodePtr;
             ctx->tc_M68kCodePtr = (uint16_t *)branch_target;
         }
 
@@ -2502,8 +2550,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 EMIT(ctx, add_reg(REG_PC, REG_PC, 0, LSL, 0));
             }
         }
-        /* Insert local exit */
-        EMIT_LocalExit(ctx, 1);
+        /* Insert local exit: back to the start of the unit, or chained with the unit of the other direction */
+        bool inner_loop = EMIT_ChainedExit(ctx, 1, other_pc);
         uint32_t *exit_code_end = ctx->tc_CodePtr;
 
         /* Insert fixup location */
@@ -2511,6 +2559,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             exit_code_end - tmpptr,
             fixup_type,
             exit_code_end - exit_code_start,
+            inner_loop,
             INSN_TO_LE(MARKER_EXIT_BLOCK)
         );
         
@@ -2688,14 +2737,15 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 RA_FreeARMRegister(ctx, reg);
             }
 
+            uint16_t *other_pc = ctx->tc_M68kCodePtr;
             ctx->tc_M68kCodePtr = (void *)((uintptr_t)bra_rel_ptr + branch_offset);
 
             uint32_t *exit_code_start = ctx->tc_CodePtr;
 
             EMIT(ctx, add_immed(REG_PC, REG_PC, true_pc_addend));
 
-            /* Insert local exit */
-            EMIT_LocalExit(ctx, 1);
+            /* Insert local exit: back to the start of the unit, or chained with the unit of the code following the loop */
+            bool inner_loop = EMIT_ChainedExit(ctx, 1, other_pc);
             uint32_t *exit_code_end = ctx->tc_CodePtr;
 
             /* Insert fixup location - if branch_1 is not NULL, insert double exit, otherwise single one */
@@ -2707,6 +2757,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                     exit_code_end - branch_2,
                     branch_2_type,
                     exit_code_end - exit_code_start,
+                    inner_loop,
                     INSN_TO_LE(MARKER_DOUBLE_EXIT)
                 );
             }
@@ -2715,6 +2766,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                     exit_code_end - branch_2,
                     branch_2_type,
                     exit_code_end - exit_code_start,
+                    inner_loop,
                     INSN_TO_LE(MARKER_EXIT_BLOCK)
                 );
             }
@@ -3072,8 +3124,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
     }
-    /* FREM */
-    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa07f) == 0x0025)
+    /* FREM, FMOD */
+    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa07b) == 0x0021)
     {
         uint8_t fp_src = 1;
         uint8_t fp_dst = (opcode2 >> 7) & 7;
@@ -3088,7 +3140,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             uint16_t u16[4];
         } u;
 
-        u.u64 = (uintptr_t)remquo;
+        u.u64 = (opcode2 & 0x0004) ? (uintptr_t)FPU_FREM : (uintptr_t)FPU_FMOD;
 
         if (fp_src != 1) {
             EMIT(ctx, fcpyd(1, fp_src));
@@ -3104,27 +3156,23 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 
             blr(0),
 
-            // Clear V0
-            fmov_0(0),
-            // The result of remquo is not in FPU regiser, but rather integer. Put it into destination now
+            // The remainder is returned in integer register, not in FPU one. Put it into destination now
             mov_reg_to_simd(fp_dst, TS_D, 0, 0),
-            // Put quotient byte to the v0 first, before restoring register frame
-            mov_reg_to_simd(0, TS_B, 2, 1)
+            // Keep the quotient byte in v0, x1 may be overwritten when the register frame is restored
+            mov_reg_to_simd(0, TS_S, 0, 1)
         );
 
         EMIT_RestoreRegFrame(ctx, RA_GetTempAllocMask() | REG_PROTECT);
 
         uint8_t fpsr = RA_ModifyFPSR(ctx);
-        EMIT(ctx, bic_immed(fpsr, fpsr, 8, 16));
+        uint8_t quotient = RA_AllocARMRegister(ctx);
 
-        // Once frame is resotred, get quotient byte and put it into FPSR
-        uint8_t tmp_quot = RA_AllocARMRegister(ctx);
         EMIT(ctx, 
-            mov_simd_to_reg(tmp_quot, 0, TS_S, 0),
-            orr_reg(fpsr, fpsr, tmp_quot, LSL, 0)
+            mov_simd_to_reg(quotient, 0, TS_S, 0),
+            bfi(fpsr, quotient, 16, 8)
         );
-        RA_FreeARMRegister(ctx, tmp_quot);
 
+        RA_FreeARMRegister(ctx, quotient);
         RA_FreeFPURegister(ctx, fp_src);
 
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
@@ -3137,50 +3185,6 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
-    }
-    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa07f) == 0x0021)
-    {
-        uint8_t fp_src = 0xff;
-        uint8_t fp_dst = (opcode2 >> 7) & 7;
-        uint8_t tmp = RA_AllocARMRegister(ctx);
-
-        FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
-        fp_dst = RA_MapFPURegisterForWrite(ctx, fp_dst);
-
-        EMIT(ctx, 
-            /* Compute FPn / Source */
-            fdivd(0, fp_dst, fp_src),
-            /* Round to zero the result -> N */
-            frint64z(0, 0),
-            /* And store for later */
-            fcvtzs_Dto64(tmp, 0),
-            /* Get Source * N */
-            fmuld(1, 0, fp_src),
-            /* Calculate reminder */
-            fsubd(fp_dst, fp_dst, 1),
-            /* Test sign of result */
-            fcmpzd(0),
-            bic_immed(1, 0, 25, 25),
-            orr_immed(0, 0, 25, 25),
-            csel(0, 1, 0, A64_CC_PL)
-        );
-
-        uint8_t fpsr = RA_ModifyFPSR(ctx);
-        EMIT(ctx, bfi(fpsr, 0, 16, 8));
-
-        RA_FreeFPURegister(ctx, fp_src);
-        RA_FreeARMRegister(ctx, tmp);
-
-        EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
-        ctx->tc_M68kCodePtr += ext_count;
-
-        if (FPSR_Update_Needed(ctx->tc_M68kCodePtr, 0))
-        {
-            uint8_t fpsr = RA_ModifyFPSR(ctx);
-
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
-        }
     }
     /* FLOGNP1 */
     else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa07f) == 0x0006)
@@ -4490,6 +4494,47 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
             EMIT_GetFPUFlags(ctx, fpsr);
+        }
+    }
+    /*
+        FTRAPcc. Its encoding is FScc with the EA field 111:010/011/100, which is not a valid
+        FScc destination, so it has to be caught before the FScc case below.
+    */
+    else if ((opcode & 0xfff8) == 0xf278 && (opcode & 7) >= 2 && (opcode & 7) <= 4 && (opcode2 & 0xffc0) == 0)
+    {
+        uint32_t source = (uint32_t)(uintptr_t)(ctx->tc_M68kCodePtr - 1);
+        uint8_t predicate = opcode2 & 0x3f;
+
+        /* Skip the optional operand: one word for .W, two words for .L */
+        if ((opcode & 7) == 2)
+            ext_count += 1;
+        else if ((opcode & 7) == 3)
+            ext_count += 2;
+
+        EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
+        ctx->tc_M68kCodePtr += ext_count;
+        EMIT_FlushPC(ctx);
+
+        /* If condition is TRUE, always generate exception */
+        if ((predicate & 0x0f) == F_CC_T)
+        {
+            EMIT_Exception(ctx, VECTOR_TRAPcc, 2, source);
+            EMIT(ctx, INSN_TO_LE(0xffffffff));
+        }
+        /* If condition is FALSE, never generate exception, otherwise test FPSR */
+        else if ((predicate & 0x0f) != F_CC_F)
+        {
+            uint32_t *tmpptr;
+            uint8_t success_condition = EMIT_TestFPUCondition(ctx, predicate);
+
+            tmpptr = ctx->tc_CodePtr++;
+            EMIT_Exception(ctx, VECTOR_TRAPcc, 2, source);
+            *tmpptr = b_cc(success_condition ^ 1, ctx->tc_CodePtr - tmpptr);
+            EMIT(ctx, 
+                (uint32_t)(uintptr_t)tmpptr,
+                1, 0,
+                INSN_TO_LE(0xfffffffe)
+            );
         }
     }
     /* FScc */

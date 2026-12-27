@@ -1,0 +1,17 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            emu68: emu68 {
+                pcie-window-size = <0x04000000>;
+            };
+        };
+    };
+
+    __overrides__ {
+        window_size = <&emu68>,"pcie-window-size:0";
+    };
+};

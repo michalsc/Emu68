@@ -73,7 +73,9 @@ static inline uint32_t le32(uint32_t x)
 static void putcCallback(void* data, char c)
 {
     (void)data;
-    put_char(c);
+    if (c != 0) {
+        put_char(c);
+    }
 }
 
 /**

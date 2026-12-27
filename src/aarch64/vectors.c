@@ -103,6 +103,8 @@ struct INT_shadow {
     uint8_t  ARMPending;
 } INT_shadow;
 
+extern struct M68KState *__m68k_state;
+
 void  __attribute__((used)) __stub_vectors()
 { __asm__ volatile(
 "       .section .vectors               \n"
@@ -149,7 +151,9 @@ void  __attribute__((used)) __stub_vectors()
 "       .balign 0x80                    \n"
 "curr_el_spx_irq:                       \n" // The exception handler for an IRQ exception from 
 "       stp x0, x1, [sp, -16]!          \n" // the current EL using the current SP.
-"       mrs x0, MPIDR_EL1               \n" // Check CPU core id
+"       mrs x0, MPIDR_EL1               \n" // Check CPU core id (Aff0 on A53/A72, Aff1 on MT=1 A76)
+"       lsr x1, x0, #8                  \n"
+"       orr x0, x0, x1                  \n"
 "       tst x0, #3                      \n" // if Core ID != 0
 "       b.ne 2f                         \n" // Go to SysHandler
 "       mrs x0, SPSR_EL1                \n" // Get SPSR
@@ -174,7 +178,9 @@ void  __attribute__((used)) __stub_vectors()
 "       .balign 0x80                    \n"
 "curr_el_spx_fiq:                       \n" // The exception handler for an FIQ from 
 "       stp x0, x1, [sp, -16]!          \n" // the current EL using the current SP.
-"       mrs x0, MPIDR_EL1               \n" // Check CPU core id
+"       mrs x0, MPIDR_EL1               \n" // Check CPU core id (Aff0 on A53/A72, Aff1 on MT=1 A76)
+"       lsr x1, x0, #8                  \n"
+"       orr x0, x0, x1                  \n"
 "       tst x0, #3                      \n" // if Core ID != 0
 "       b.ne 2b                         \n" // Go to SysHandler
 "       mrs x0, SPSR_EL1                \n" // Get SPSR
@@ -316,6 +322,7 @@ static int getOPsize(uint32_t opcode)
 #ifdef PISTORM_ANY_MODEL
 
 #include "ps_protocol.h"
+#include "ps_bus_lock.h"
 
 #include <boards.h>
 
@@ -328,6 +335,15 @@ uint32_t z2_ram_autoconf = 1;
 uint64_t z2_ram_base = 0;
 
 static uint32_t spoof_df0_id = 0;
+
+#ifdef BCM2712
+void bcm2712_reset_int_shadow(void)
+{
+    INT_shadow.INTENA = 0;
+    INT_shadow.INTREQ = 0;
+    INT_shadow.ARMPending = 0;
+}
+#endif
 
 // Amiga specific registers
 enum
@@ -342,7 +358,7 @@ enum
     INTREQR = 0xDFF01E,
 };
 
-int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
+static int SYSWriteValToAddr_unlocked(uint64_t value, uint64_t value2, int size, uint64_t far)
 {
     D(kprintf("[JIT:SYS] SYSWriteValToAddr(0x%x, %d, %p)\n", value, size, far));
 
@@ -397,6 +413,17 @@ int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
     if (far == globals.debug_port_addr && size == 1) {
         kprintf("%c", value);
         return 1;
+    }
+
+    if (far == globals.putmsg_port_addr) {
+        if (size == 4) {
+            kprintf("%s", (const char *)value);
+            return 1;
+        }
+        else if (size == 1) {
+            kprintf("%c", value);
+            return 1;
+        }
     }
 
     if (far >= 0xff000000 && far <= 0xff00ffff) {
@@ -510,7 +537,7 @@ int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
     return 1;
 }
 
-int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far)
+static int SYSReadValFromAddr_unlocked(uint64_t *value, uint64_t *value2, int size, uint64_t far)
 {  
     D(kprintf("[JIT:SYS] SYSReadValFromAddr(%d, %p)\n", size, far));
 
@@ -647,36 +674,40 @@ int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far
         }
     }
 
-    if ((far & ~1) == INTENAR) {
-        if (size == 2)
-            INT_shadow.INTENA = *value;
-        else {
-            if (far & 1) {
-                INT_shadow.INTENA = (INT_shadow.INTENA & 0xff00) | (*value & 0xff);
-            }
-            else {
-                INT_shadow.INTENA = (INT_shadow.INTENA & 0x00ff) | ((*value & 0xff) << 8);
-            }
-        }
-    }
-
-    if ((far & ~1) == INTREQR) {
-        if (size == 2)
+    /*
+        INTENAR (0xDFF01C) and INTREQR (0xDFF01E) as seen by byte, word and longword
+        reads (move.l $dff01c reads both). The shadows keep what the chipset returned;
+        the request bits of Emu68's own interrupt sources are added to the value only
+        and never stored, so an INTREQ write by the guest neither clears nor sets them.
+    */
+    if (size <= 8 && far <= INTREQR + 1 && far + size > INTENAR)
+    {
+        for (uint64_t a = far; a < far + size; a++)
         {
-            INT_shadow.INTREQ = *value;
-            if (INT_shadow.ARMPending)
-                *value |= 0x2000;
-        }
-        else {
-            if (far & 1) {
-                INT_shadow.INTREQ = (INT_shadow.INTREQ & 0xff00) | (*value & 0xff);
+            if (a < INTENAR || a > INTREQR + 1)
+                continue;
+
+            uint16_t b = (*value >> (8 * (far + size - 1 - a))) & 0xff;
+
+            switch (a - INTENAR)
+            {
+                case 0: INT_shadow.INTENA = (INT_shadow.INTENA & 0x00ff) | (b << 8); break;
+                case 1: INT_shadow.INTENA = (INT_shadow.INTENA & 0xff00) | b;        break;
+                case 2: INT_shadow.INTREQ = (INT_shadow.INTREQ & 0x00ff) | (b << 8); break;
+                case 3: INT_shadow.INTREQ = (INT_shadow.INTREQ & 0xff00) | b;        break;
             }
-            else {
-                INT_shadow.INTREQ = (INT_shadow.INTREQ & 0x00ff) | ((*value & 0xff) << 8);
-                if (INT_shadow.ARMPending)
-                    *value |= 0x20;
-            }
         }
+
+        /* ARM interrupt pending: EXTER, bit 13 = bit 5 of the byte at 0xDFF01E */
+        if (INT_shadow.ARMPending && far <= INTREQR && far + size > INTREQR)
+            *value |= 0x20ULL << (8 * (far + size - 1 - INTREQR));
+
+        /*
+            PPC interrupt pending: PORTS, bit 3 of the byte at 0xDFF01F. Taken from the
+            live flag, which only powerpc.library's server clears (MOVEC JITCTRL2 bit 30).
+        */
+        if (__m68k_state->INTF.PPC && far <= INTREQR + 1 && far + size > INTREQR + 1)
+            *value |= 0x08ULL << (8 * (far + size - 1 - (INTREQR + 1)));
     }
 
     if (far == CIAAPRA) {
@@ -711,6 +742,34 @@ int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far
     } 
 
     return 1;
+}
+
+
+/* Amiga bus lock, shared by the m68k and PPC cores (see ps_bus_lock.h) */
+struct ps_bus_ticket ps_bus;
+
+int SYSWriteValToAddr(uint64_t value, uint64_t value2, int size, uint64_t far)
+{
+    if (likely(!globals.ppc_enable))
+        return SYSWriteValToAddr_unlocked(value, value2, size, far);
+
+    ps_bus_lock();
+    int ret = SYSWriteValToAddr_unlocked(value, value2, size, far);
+    ps_bus_unlock();
+
+    return ret;
+}
+
+int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far)
+{
+    if (likely(!globals.ppc_enable))
+        return SYSReadValFromAddr_unlocked(value, value2, size, far);
+
+    ps_bus_lock();
+    int ret = SYSReadValFromAddr_unlocked(value, value2, size, far);
+    ps_bus_unlock();
+
+    return ret;
 }
 
 #else
@@ -793,7 +852,7 @@ int SYSValidateUnit(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr,
     uintptr_t unit_far = corrected_far & ~0x0000001000000000;   // Clear the executable region bit
 
     /* Adjust far of the M68KTranslationUnit */
-    unit_far = unit_far - __builtin_offsetof(struct M68KTranslationUnit, mt_ARMCode);
+    unit_far = unit_far - __builtin_offsetof(struct M68KTranslationUnit, mt_HostCode);
 
     unit = (void*)unit_far;
 
@@ -804,7 +863,7 @@ int SYSValidateUnit(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr,
 
     if (unit)
     {
-        unit->mt_ARMEntryPoint = (void*)corrected_far;
+        unit->mt_HostEntryPoint = (void*)corrected_far;
         elr = corrected_far;
         __asm__ volatile("msr ELR_EL1, %0"::"r"(elr));
         return 1;
@@ -816,7 +875,7 @@ int SYSValidateUnit(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr,
         if (unit)
         {
             // Put simple return function to elr
-            __asm__ volatile("msr ELR_EL1, %0"::"r"(unit->mt_ARMEntryPoint));
+            __asm__ volatile("msr ELR_EL1, %0"::"r"(unit->mt_HostEntryPoint));
 
             // Avoid short loop path by invalidating the "last m68k PC" counter. That should trigger full search and translation
             __asm__ volatile("mov "CTX_LAST_PC_ASM", %w0"::"r"(0xffffffff));
@@ -831,70 +890,38 @@ uint32_t get_fpn_as_single(int fpn) {
     uint32_t ret = 0;
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov %w0, v0.s[0]":"=r"(ret));
-            break;
-
-        case 1:
-            __asm__ volatile("mov %w0, v1.s[0]":"=r"(ret));
-            break;
-
-        case 2:
-            __asm__ volatile("mov %w0, v2.s[0]":"=r"(ret));
-            break;
-
-        case 3:
-            __asm__ volatile("mov %w0, v3.s[0]":"=r"(ret));
-            break;
-
-        case 4:
-            __asm__ volatile("mov %w0, v4.s[0]":"=r"(ret));
-            break;
-
-        case 5:
-            __asm__ volatile("mov %w0, v5.s[0]":"=r"(ret));
-            break;
-
-        case 6:
-            __asm__ volatile("mov %w0, v6.s[0]":"=r"(ret));
-            break;
-
-        case 7:
-            __asm__ volatile("mov %w0, v7.s[0]":"=r"(ret));
-            break;
-
-        case 8:
-            __asm__ volatile("mov %w0, v8.s[0]":"=r"(ret));
-            break;
-
-        case 9:
-            __asm__ volatile("mov %w0, v9.s[0]":"=r"(ret));
-            break;
-
-        case 10:
-            __asm__ volatile("mov %w0, v10.s[0]":"=r"(ret));
-            break;
-
-        case 11:
-            __asm__ volatile("mov %w0, v11.s[0]":"=r"(ret));
-            break;
-
-        case 12:
-            __asm__ volatile("mov %w0, v12.s[0]":"=r"(ret));
-            break;
-
-        case 13:
-            __asm__ volatile("mov %w0, v13.s[0]":"=r"(ret));
-            break;
-
-        case 14:
-            __asm__ volatile("mov %w0, v14.s[0]":"=r"(ret));
-            break;
-
-        case 15:
-            __asm__ volatile("mov %w0, v15.s[0]":"=r"(ret));
-            break;
-
+        case 0:  __asm__ volatile("mov %w0,  v0.s[0]":"=r"(ret));   break;
+        case 1:  __asm__ volatile("mov %w0,  v1.s[0]":"=r"(ret));   break;
+        case 2:  __asm__ volatile("mov %w0,  v2.s[0]":"=r"(ret));   break;
+        case 3:  __asm__ volatile("mov %w0,  v3.s[0]":"=r"(ret));   break;
+        case 4:  __asm__ volatile("mov %w0,  v4.s[0]":"=r"(ret));   break;
+        case 5:  __asm__ volatile("mov %w0,  v5.s[0]":"=r"(ret));   break;
+        case 6:  __asm__ volatile("mov %w0,  v6.s[0]":"=r"(ret));   break;
+        case 7:  __asm__ volatile("mov %w0,  v7.s[0]":"=r"(ret));   break;
+        case 8:  __asm__ volatile("mov %w0,  v8.s[0]":"=r"(ret));   break;
+        case 9:  __asm__ volatile("mov %w0,  v9.s[0]":"=r"(ret));   break;
+        case 10: __asm__ volatile("mov %w0, v10.s[0]":"=r"(ret));   break;
+        case 11: __asm__ volatile("mov %w0, v11.s[0]":"=r"(ret));   break;
+        case 12: __asm__ volatile("mov %w0, v12.s[0]":"=r"(ret));   break;
+        case 13: __asm__ volatile("mov %w0, v13.s[0]":"=r"(ret));   break;
+        case 14: __asm__ volatile("mov %w0, v14.s[0]":"=r"(ret));   break;
+        case 15: __asm__ volatile("mov %w0, v15.s[0]":"=r"(ret));   break;
+        case 16: __asm__ volatile("mov %w0, v16.s[0]":"=r"(ret));   break;
+        case 17: __asm__ volatile("mov %w0, v17.s[0]":"=r"(ret));   break;
+        case 18: __asm__ volatile("mov %w0, v18.s[0]":"=r"(ret));   break;
+        case 19: __asm__ volatile("mov %w0, v19.s[0]":"=r"(ret));   break;
+        case 20: __asm__ volatile("mov %w0, v20.s[0]":"=r"(ret));   break;
+        case 21: __asm__ volatile("mov %w0, v21.s[0]":"=r"(ret));   break;
+        case 22: __asm__ volatile("mov %w0, v22.s[0]":"=r"(ret));   break;
+        case 23: __asm__ volatile("mov %w0, v23.s[0]":"=r"(ret));   break;
+        case 24: __asm__ volatile("mov %w0, v24.s[0]":"=r"(ret));   break;
+        case 25: __asm__ volatile("mov %w0, v25.s[0]":"=r"(ret));   break;
+        case 26: __asm__ volatile("mov %w0, v26.s[0]":"=r"(ret));   break;
+        case 27: __asm__ volatile("mov %w0, v27.s[0]":"=r"(ret));   break;
+        case 28: __asm__ volatile("mov %w0, v28.s[0]":"=r"(ret));   break;
+        case 29: __asm__ volatile("mov %w0, v29.s[0]":"=r"(ret));   break;
+        case 30: __asm__ volatile("mov %w0, v30.s[0]":"=r"(ret));   break;
+        case 31: __asm__ volatile("mov %w0, v31.s[0]":"=r"(ret));   break;
         default:
             break;
     }
@@ -906,69 +933,38 @@ uint64_t get_fpn_as_double(int fpn) {
     uint64_t ret = 0;
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov %0, v0.d[0]":"=r"(ret));
-            break;
-
-        case 1:
-            __asm__ volatile("mov %0, v1.d[0]":"=r"(ret));
-            break;
-
-        case 2:
-            __asm__ volatile("mov %0, v2.d[0]":"=r"(ret));
-            break;
-
-        case 3:
-            __asm__ volatile("mov %0, v3.d[0]":"=r"(ret));
-            break;
-
-        case 4:
-            __asm__ volatile("mov %0, v4.d[0]":"=r"(ret));
-            break;
-
-        case 5:
-            __asm__ volatile("mov %0, v5.d[0]":"=r"(ret));
-            break;
-
-        case 6:
-            __asm__ volatile("mov %0, v6.d[0]":"=r"(ret));
-            break;
-
-        case 7:
-            __asm__ volatile("mov %0, v7.d[0]":"=r"(ret));
-            break;
-
-        case 8:
-            __asm__ volatile("mov %0, v8.d[0]":"=r"(ret));
-            break;
-
-        case 9:
-            __asm__ volatile("mov %0, v9.d[0]":"=r"(ret));
-            break;
-
-        case 10:
-            __asm__ volatile("mov %0, v10.d[0]":"=r"(ret));
-            break;
-
-        case 11:
-            __asm__ volatile("mov %0, v11.d[0]":"=r"(ret));
-            break;
-
-        case 12:
-            __asm__ volatile("mov %0, v12.d[0]":"=r"(ret));
-            break;
-
-        case 13:
-            __asm__ volatile("mov %0, v13.d[0]":"=r"(ret));
-            break;
-
-        case 14:
-            __asm__ volatile("mov %0, v14.d[0]":"=r"(ret));
-            break;
-
-        case 15:
-            __asm__ volatile("mov %0, v15.d[0]":"=r"(ret));
-            break;
+        case 0:  __asm__ volatile("mov %0,  v0.d[0]":"=r"(ret));    break;
+        case 1:  __asm__ volatile("mov %0,  v1.d[0]":"=r"(ret));    break;
+        case 2:  __asm__ volatile("mov %0,  v2.d[0]":"=r"(ret));    break;
+        case 3:  __asm__ volatile("mov %0,  v3.d[0]":"=r"(ret));    break;
+        case 4:  __asm__ volatile("mov %0,  v4.d[0]":"=r"(ret));    break;
+        case 5:  __asm__ volatile("mov %0,  v5.d[0]":"=r"(ret));    break;
+        case 6:  __asm__ volatile("mov %0,  v6.d[0]":"=r"(ret));    break;
+        case 7:  __asm__ volatile("mov %0,  v7.d[0]":"=r"(ret));    break;
+        case 8:  __asm__ volatile("mov %0,  v8.d[0]":"=r"(ret));    break;
+        case 9:  __asm__ volatile("mov %0,  v9.d[0]":"=r"(ret));    break;
+        case 10: __asm__ volatile("mov %0, v10.d[0]":"=r"(ret));    break;
+        case 11: __asm__ volatile("mov %0, v11.d[0]":"=r"(ret));    break;
+        case 12: __asm__ volatile("mov %0, v12.d[0]":"=r"(ret));    break;
+        case 13: __asm__ volatile("mov %0, v13.d[0]":"=r"(ret));    break;
+        case 14: __asm__ volatile("mov %0, v14.d[0]":"=r"(ret));    break;
+        case 15: __asm__ volatile("mov %0, v15.d[0]":"=r"(ret));    break;
+        case 16: __asm__ volatile("mov %0, v16.d[0]":"=r"(ret));    break;
+        case 17: __asm__ volatile("mov %0, v17.d[0]":"=r"(ret));    break;
+        case 18: __asm__ volatile("mov %0, v18.d[0]":"=r"(ret));    break;
+        case 19: __asm__ volatile("mov %0, v19.d[0]":"=r"(ret));    break;
+        case 20: __asm__ volatile("mov %0, v20.d[0]":"=r"(ret));    break;
+        case 21: __asm__ volatile("mov %0, v21.d[0]":"=r"(ret));    break;
+        case 22: __asm__ volatile("mov %0, v22.d[0]":"=r"(ret));    break;
+        case 23: __asm__ volatile("mov %0, v23.d[0]":"=r"(ret));    break;
+        case 24: __asm__ volatile("mov %0, v24.d[0]":"=r"(ret));    break;
+        case 25: __asm__ volatile("mov %0, v25.d[0]":"=r"(ret));    break;
+        case 26: __asm__ volatile("mov %0, v26.d[0]":"=r"(ret));    break;
+        case 27: __asm__ volatile("mov %0, v27.d[0]":"=r"(ret));    break;
+        case 28: __asm__ volatile("mov %0, v28.d[0]":"=r"(ret));    break;
+        case 29: __asm__ volatile("mov %0, v29.d[0]":"=r"(ret));    break;
+        case 30: __asm__ volatile("mov %0, v30.d[0]":"=r"(ret));    break;
+        case 31: __asm__ volatile("mov %0, v31.d[0]":"=r"(ret));    break;
 
         default:
             break;
@@ -980,70 +976,38 @@ uint64_t get_fpn_as_double(int fpn) {
 void set_fpn_as_single(int fpn, uint32_t value) {
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov v0.s[0], %w0"::"r"(value));
-            break;
-
-        case 1:
-            __asm__ volatile("mov v1.s[0], %w0"::"r"(value));
-            break;
-
-        case 2:
-            __asm__ volatile("mov v2.s[0], %w0"::"r"(value));
-            break;
-
-        case 3:
-            __asm__ volatile("mov v3.s[0], %w0"::"r"(value));
-            break;
-
-        case 4:
-            __asm__ volatile("mov v4.s[0], %w0"::"r"(value));
-            break;
-
-        case 5:
-            __asm__ volatile("mov v5.s[0], %w0"::"r"(value));
-            break;
-
-        case 6:
-            __asm__ volatile("mov v6.s[0], %w0"::"r"(value));
-            break;
-
-        case 7:
-            __asm__ volatile("mov v7.s[0], %w0"::"r"(value));
-            break;
-
-        case 8:
-            __asm__ volatile("mov v8.s[0], %w0"::"r"(value));
-            break;
-
-        case 9:
-            __asm__ volatile("mov v9.s[0], %w0"::"r"(value));
-            break;
-
-        case 10:
-            __asm__ volatile("mov v10.s[0], %w0"::"r"(value));
-            break;
-
-        case 11:
-            __asm__ volatile("mov v11.s[0], %w0"::"r"(value));
-            break;
-
-        case 12:
-            __asm__ volatile("mov v12.s[0], %w0"::"r"(value));
-            break;
-
-        case 13:
-            __asm__ volatile("mov v13.s[0], %w0"::"r"(value));
-            break;
-
-        case 14:
-            __asm__ volatile("mov v14.s[0], %w0"::"r"(value));
-            break;
-
-        case 15:
-            __asm__ volatile("mov v15.s[0], %w0"::"r"(value));
-            break;
-
+        case 0:  __asm__ volatile("mov  v0.s[0], %w0"::"r"(value)); break;
+        case 1:  __asm__ volatile("mov  v1.s[0], %w0"::"r"(value)); break;
+        case 2:  __asm__ volatile("mov  v2.s[0], %w0"::"r"(value)); break;
+        case 3:  __asm__ volatile("mov  v3.s[0], %w0"::"r"(value)); break;
+        case 4:  __asm__ volatile("mov  v4.s[0], %w0"::"r"(value)); break;
+        case 5:  __asm__ volatile("mov  v5.s[0], %w0"::"r"(value)); break;
+        case 6:  __asm__ volatile("mov  v6.s[0], %w0"::"r"(value)); break;
+        case 7:  __asm__ volatile("mov  v7.s[0], %w0"::"r"(value)); break;
+        case 8:  __asm__ volatile("mov  v8.s[0], %w0"::"r"(value)); break;
+        case 9:  __asm__ volatile("mov  v9.s[0], %w0"::"r"(value)); break;
+        case 10: __asm__ volatile("mov v10.s[0], %w0"::"r"(value)); break;
+        case 11: __asm__ volatile("mov v11.s[0], %w0"::"r"(value)); break;
+        case 12: __asm__ volatile("mov v12.s[0], %w0"::"r"(value)); break;
+        case 13: __asm__ volatile("mov v13.s[0], %w0"::"r"(value)); break;
+        case 14: __asm__ volatile("mov v14.s[0], %w0"::"r"(value)); break;
+        case 15: __asm__ volatile("mov v15.s[0], %w0"::"r"(value)); break;
+        case 16: __asm__ volatile("mov v16.s[0], %w0"::"r"(value)); break;
+        case 17: __asm__ volatile("mov v17.s[0], %w0"::"r"(value)); break;
+        case 18: __asm__ volatile("mov v18.s[0], %w0"::"r"(value)); break;
+        case 19: __asm__ volatile("mov v19.s[0], %w0"::"r"(value)); break;
+        case 20: __asm__ volatile("mov v20.s[0], %w0"::"r"(value)); break;
+        case 21: __asm__ volatile("mov v21.s[0], %w0"::"r"(value)); break;
+        case 22: __asm__ volatile("mov v22.s[0], %w0"::"r"(value)); break;
+        case 23: __asm__ volatile("mov v23.s[0], %w0"::"r"(value)); break;
+        case 24: __asm__ volatile("mov v24.s[0], %w0"::"r"(value)); break;
+        case 25: __asm__ volatile("mov v25.s[0], %w0"::"r"(value)); break;
+        case 26: __asm__ volatile("mov v26.s[0], %w0"::"r"(value)); break;
+        case 27: __asm__ volatile("mov v27.s[0], %w0"::"r"(value)); break;
+        case 28: __asm__ volatile("mov v28.s[0], %w0"::"r"(value)); break;
+        case 29: __asm__ volatile("mov v29.s[0], %w0"::"r"(value)); break;
+        case 30: __asm__ volatile("mov v30.s[0], %w0"::"r"(value)); break;
+        case 31: __asm__ volatile("mov v31.s[0], %w0"::"r"(value)); break;
         default:
             break;
     }
@@ -1052,70 +1016,38 @@ void set_fpn_as_single(int fpn, uint32_t value) {
 void set_fpn_as_double(int fpn, uint64_t value) {
 
     switch (fpn) {
-        case 0:
-            __asm__ volatile("mov v0.d[0], %0"::"r"(value));
-            break;
-
-        case 1:
-            __asm__ volatile("mov v1.d[0], %0"::"r"(value));
-            break;
-
-        case 2:
-            __asm__ volatile("mov v2.d[0], %0"::"r"(value));
-            break;
-
-        case 3:
-            __asm__ volatile("mov v3.d[0], %0"::"r"(value));
-            break;
-
-        case 4:
-            __asm__ volatile("mov v4.d[0], %0"::"r"(value));
-            break;
-
-        case 5:
-            __asm__ volatile("mov v5.d[0], %0"::"r"(value));
-            break;
-
-        case 6:
-            __asm__ volatile("mov v6.d[0], %0"::"r"(value));
-            break;
-
-        case 7:
-            __asm__ volatile("mov v7.d[0], %0"::"r"(value));
-            break;
-
-        case 8:
-            __asm__ volatile("mov v8.d[0], %0"::"r"(value));
-            break;
-
-        case 9:
-            __asm__ volatile("mov v9.d[0], %0"::"r"(value));
-            break;
-
-        case 10:
-            __asm__ volatile("mov v10.d[0], %0"::"r"(value));
-            break;
-
-        case 11:
-            __asm__ volatile("mov v11.d[0], %0"::"r"(value));
-            break;
-
-        case 12:
-            __asm__ volatile("mov v12.d[0], %0"::"r"(value));
-            break;
-
-        case 13:
-            __asm__ volatile("mov v13.d[0], %0"::"r"(value));
-            break;
-
-        case 14:
-            __asm__ volatile("mov v14.d[0], %0"::"r"(value));
-            break;
-
-        case 15:
-            __asm__ volatile("mov v15.d[0], %0"::"r"(value));
-            break;
-
+        case 0:  __asm__ volatile("mov  v0.d[0], %0"::"r"(value));  break;
+        case 1:  __asm__ volatile("mov  v1.d[0], %0"::"r"(value));  break;
+        case 2:  __asm__ volatile("mov  v2.d[0], %0"::"r"(value));  break;
+        case 3:  __asm__ volatile("mov  v3.d[0], %0"::"r"(value));  break;
+        case 4:  __asm__ volatile("mov  v4.d[0], %0"::"r"(value));  break;
+        case 5:  __asm__ volatile("mov  v5.d[0], %0"::"r"(value));  break;
+        case 6:  __asm__ volatile("mov  v6.d[0], %0"::"r"(value));  break;
+        case 7:  __asm__ volatile("mov  v7.d[0], %0"::"r"(value));  break;
+        case 8:  __asm__ volatile("mov  v8.d[0], %0"::"r"(value));  break;
+        case 9:  __asm__ volatile("mov  v9.d[0], %0"::"r"(value));  break;
+        case 10: __asm__ volatile("mov v10.d[0], %0"::"r"(value));  break;
+        case 11: __asm__ volatile("mov v11.d[0], %0"::"r"(value));  break;
+        case 12: __asm__ volatile("mov v12.d[0], %0"::"r"(value));  break;
+        case 13: __asm__ volatile("mov v13.d[0], %0"::"r"(value));  break;
+        case 14: __asm__ volatile("mov v14.d[0], %0"::"r"(value));  break;
+        case 15: __asm__ volatile("mov v15.d[0], %0"::"r"(value));  break;
+        case 16: __asm__ volatile("mov v16.d[0], %0"::"r"(value));  break;
+        case 17: __asm__ volatile("mov v17.d[0], %0"::"r"(value));  break;
+        case 18: __asm__ volatile("mov v18.d[0], %0"::"r"(value));  break;
+        case 19: __asm__ volatile("mov v19.d[0], %0"::"r"(value));  break;
+        case 20: __asm__ volatile("mov v20.d[0], %0"::"r"(value));  break;
+        case 21: __asm__ volatile("mov v21.d[0], %0"::"r"(value));  break;
+        case 22: __asm__ volatile("mov v22.d[0], %0"::"r"(value));  break;
+        case 23: __asm__ volatile("mov v23.d[0], %0"::"r"(value));  break;
+        case 24: __asm__ volatile("mov v24.d[0], %0"::"r"(value));  break;
+        case 25: __asm__ volatile("mov v25.d[0], %0"::"r"(value));  break;
+        case 26: __asm__ volatile("mov v26.d[0], %0"::"r"(value));  break;
+        case 27: __asm__ volatile("mov v27.d[0], %0"::"r"(value));  break;
+        case 28: __asm__ volatile("mov v28.d[0], %0"::"r"(value));  break;
+        case 29: __asm__ volatile("mov v29.d[0], %0"::"r"(value));  break;
+        case 30: __asm__ volatile("mov v30.d[0], %0"::"r"(value));  break;
+        case 31: __asm__ volatile("mov v31.d[0], %0"::"r"(value));  break;
         default:
             break;
     }
@@ -2234,7 +2166,8 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     __asm__ volatile("mrs %0, FAR_EL1":"=r"(far));
     __asm__ volatile("mrs %0, MPIDR_EL1":"=r"(cpu_id));
    
-    cpu_id &= 3;
+    /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
+    cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
     if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
     {
@@ -2419,7 +2352,8 @@ void IRQHandler(uint32_t , uint64_t *)
     __asm__ volatile("mrs %0, FAR_EL1":"=r"(far));
     __asm__ volatile("mrs %0, MPIDR_EL1":"=r"(cpu_id));
    
-    cpu_id &= 3;
+    /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
+    cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
     /* Core 3 received IRQ */
     if (cpu_id == 3) {
