@@ -392,7 +392,7 @@ int rlwimix(PPCTranslatorContext* tc, uint32_t opcode)
     uint8_t me = (opcode >> 1) & 31;
 
     GPR reg_rs = tc->mapGPRForRead(rs);
-    GPR reg_ra = tc->mapGPRForWrite(ra);
+    GPR reg_ra = tc->mapGPRForReadAndWrite(ra);     // Bits outside of the mask are kept
     GPR tmp = GPR::allocate();
     
     /* TODO: add obvious shortcuts! */
