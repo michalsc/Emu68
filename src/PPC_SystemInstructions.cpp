@@ -119,6 +119,8 @@ static bool isReadableSPR(uint32_t spr)
         case 25:            /* SDR1 - not implemented */
         case 26:            /* SRR0 */
         case 27:            /* SRR1 */
+        case 268:           /* TBL, user read - same as mftb */
+        case 269:           /* TBU, user read - same as mftb */
         case 272 ... 279:   /* SPRG0..SPRG7 */
         case 282:           /* EAR - not implemented */
         case 287:           /* PVR */
@@ -147,6 +149,8 @@ static bool isWritableSPR(uint32_t spr)
         case 284:           /* TBL - not implemented */
         case 285:           /* TBU - not implemented */
             return true;
+        case 268:           /* TBL/TBU are read here, written through 284/285 */
+        case 269:
         case 900 ... 906:   /* Read only on user level, there is no such register for mtspr */
         case 936 ... 943:
             return false;
@@ -562,6 +566,20 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                 tmp = GPR::allocate();
                 tc->emit({
                     mrs(tmp, sys_PMCCNTR_EL0),
+                    lsr64(reg_rd, tmp, 32)
+                });
+                break;
+            case 268: /* TBL - mfspr form of mftb, emitted by newer compilers (Power ISA 2.x) */
+                tmp = GPR::allocate();
+                tc->emit({
+                    mrs(tmp, sys_CNTPCT_EL0),
+                    mov_reg(reg_rd, tmp)
+                });
+                break;
+            case 269: /* TBU */
+                tmp = GPR::allocate();
+                tc->emit({
+                    mrs(tmp, sys_CNTPCT_EL0),
                     lsr64(reg_rd, tmp, 32)
                 });
                 break;
