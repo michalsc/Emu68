@@ -21,7 +21,6 @@
 #include "support.h"
 #include "tlsf.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 
 #define DESC_VALID          1ULL
 #define DESC_TYPE_MASK      3ULL
@@ -296,8 +295,6 @@ void mmu040_shadow_flush_space(bool super)
 {
     const int s = super ? 1 : 0;
 
-    REPORT(if (super) mmu040_report.flush_super++; else mmu040_report.flush_user++);
-
     for (int i = 0; i < 4; i++)
         if (space_used[s] & (1 << i))
             clear_table(&shadow_space[s].l2[i]);
@@ -363,7 +360,6 @@ void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, cons
 {
     const int s = super ? 1 : 0;
     const uint64_t asid = super ? ASID_SUPER : ASID_USER;
-    REPORT(mmu040_report.installs++);
     uint64_t desc = (t->desc & (DESC_OA_MASK | DESC_INHERIT_MASK | DESC_AP_RO)) | DESC_NG | DESC_PXN | DESC_UXN;
 
     if (!x->writable)
@@ -519,15 +515,11 @@ void mmu040_set_active(bool active)
             return;
         }
 
-        REPORT(mmu040_report.stage = 3);
         prepare_spaces();
-        REPORT(mmu040_report.stage = 4);
-
         seen_generation = mmu_map_generation;
         current_super = 1;
         mmu040_active = 1;
         load_tables(space_ttbr0[1], space_ttbr1[1]);
-        REPORT(mmu040_report.stage = 5);
         /* Entries of the main map are global, they would hide the shadow ones */
         tlbi_all_local();
         mmu040_shadow_flush_all();

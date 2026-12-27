@@ -15,7 +15,6 @@
 #include <emu68/m68k/interpreter>
 
 #include "RegisterMapping.h"
-#include <emu68/m68k/mmu040_report.h>
 
 #define _REGLOCK_H
 extern "C" {
@@ -218,20 +217,6 @@ void raiseException(uint32_t exception, ExceptionFrameFormat format, uint32_t ea
     mmu040_writeback_allowed = 0;
     mmu040_locked = 0;
     mmu040_exception_taken = 1;
-    #if EMU68_MMU040_REPORT
-    if (exception != VECTOR_PRIVILEGE_VIOLATION && !(exception >= 0x60 && exception < 0x80)) {
-        auto& e = mmu040_report.exc[mmu040_report.exc_idx % MMU040_REPORT_EXC];
-        e.pc = PC;
-        e.vector = exception;
-        mmu040_report.exc_idx = mmu040_report.exc_idx + 1;
-
-        const uint32_t vector = exception & 0xfff;
-        if (mmu040_report.trap_vector == 0 && (vector == VECTOR_ADDRESS_ERROR || vector == VECTOR_ILLEGAL_INSTRUCTION)) {
-            mmu040_report.trap_pc = PC;
-            mmu040_report.trap_vector = vector;
-        }
-    }
-    #endif
     #else
     if (exception != VECTOR_PRIVILEGE_VIOLATION && exception != VECTOR_TRACE) {
         bug("[INT] raiseException(%x, %d, %08x, %08x) called from %p\n", exception, format, ea, pc, __builtin_return_address(0));

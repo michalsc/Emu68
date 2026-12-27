@@ -21,7 +21,6 @@
 #include "cache.h"
 #include "globals.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 
 #if SET_FEATURES_AT_RUNTIME
 features_t Features;
@@ -732,12 +731,6 @@ static uint32_t EmitINSN_MMU(struct TranslatorContext *ctx)
 
     const uint16_t opcode = ((uintptr_t)m68k_ptr & 1) ? 0 : cache_read_16(ICACHE, (uint32_t)(uintptr_t)m68k_ptr);
     bool interpret = mmu040_jit_fetch_failed || ((uintptr_t)m68k_ptr & 1) || NeedsInterpreter(opcode);
-
-#if EMU68_MMU040_REPORT
-    /* ADDQ.W and SUBQ.W #1,274(A6), see struct mmu040_report */
-    if (!interpret && (opcode == 0x526e || opcode == 0x536e) && cache_read_16(ICACHE, (uint32_t)(uintptr_t)(m68k_ptr + 1)) == 274)
-        interpret = true;
-#endif
 
     if (!interpret)
     {
@@ -1671,8 +1664,6 @@ struct M68KTranslationUnit *M68K_FindUnitMMU(uint32_t key)
         struct M68KTranslationUnit *unit = (struct M68KTranslationUnit *)n;
         next = n->ln_Next;
 
-        REPORT(mmu040_report.visited++);
-
         if (unit->mt_M68kAddress != key)
             continue;
 
@@ -1725,22 +1716,15 @@ struct M68KTranslationUnit *M68K_FindUnitMMU(uint32_t key)
         if (!accessible)
             continue;
 
-        REPORT(mmu040_report.checked++);
         for (uint32_t s = 0; s < rec->spans; s++)
             crc = M68K_CodeCRC32_MMU(crc, rec->span[s].low, rec->span[s].high);
 
         if (crc == unit->mt_CRC32)
-        {
-            REPORT(mmu040_report.adopted++);
             found = unit;
-        }
     }
 
     if (found == NULL)
-    {
-        REPORT(if (twins) mmu040_report.twins++);
         return NULL;
-    }
 
     struct mmu040_record *rec = (struct mmu040_record *)&found->mt_HostCode[found->mt_HostInsnCnt + 1];
 
@@ -1801,7 +1785,6 @@ static struct M68KTranslationUnit *M68k_AllocUnit(uint64_t initial_alloc)
                 // Fush the unit from LRU cache in case it was there
                 struct M68KTranslationUnit *u = ptr;
                 LRU_InvalidateByM68kAddress(u->mt_M68kAddress);
-                REPORT(mmu040_report.evicted++);
 
                 if (globalDebug() > 0)
                 {    

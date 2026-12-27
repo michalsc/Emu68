@@ -17,7 +17,6 @@
 #include "tlsf.h"
 #include "support.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 
 struct mmu040_fault mmu040_fault;
 uint32_t mmu040_guarded;
@@ -463,10 +462,7 @@ uint32_t mmu040_mark_code_page(uint32_t va, bool super, uint32_t phys)
     code_pages[super ? 1 : 0][page >> 5] |= 1u << (page & 31);
 
     if ((slot->flags & CODE_VALID) == 0)
-    {
-        REPORT(mmu040_report.page_crcs++);
         slot->flags = CODE_VALID | ((slot != &other_pages && page_crc(phys, &slot->crc)) ? 0 : CODE_NO_CRC);
-    }
 
     return slot->generation;
 }

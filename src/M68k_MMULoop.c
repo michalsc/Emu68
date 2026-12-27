@@ -25,7 +25,6 @@
 #include "RegisterMapping.h"
 #include "globals.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 
 #if !EMU68_MMU040
 
@@ -113,20 +112,6 @@ static inline void snapshot_save(void)
         "ldur   q21, [%0, #88]      \n"::"r"(&snapshot):"memory");
 }
 
-#if EMU68_MMU040_REPORT
-/* Wait here forever if the report was requested */
-static void check_stop(struct M68KState *ctx)
-{
-    if (unlikely(mmu040_report.stop))
-    {
-        M68K_SaveContext(ctx);
-        __asm__ volatile("dsb ish");
-        mmu040_report.stopped = 1;
-        while (1) __asm__ volatile("wfe");
-    }
-}
-#endif
-
 static inline void sync_space(void)
 {
     mmu040_shadow_switch((getSR() & SR_S) != 0);
@@ -159,7 +144,6 @@ static void push_access_fault(void)
 [[noreturn]] static void double_fault(struct M68KState *ctx, const struct mmu040_fault *first)
 {
     M68K_SaveContext(ctx);
-    REPORT(mmu040_report.fatal_far = first->addr; mmu040_report.fatal_elr = mmu040_fault.addr; mmu040_report.stopped = 1; mmu040_report.fatal = 2);
 
     kprintf("[MMU] Double bus fault, CPU halted\n");
     kprintf("[MMU] First fault at %08x (SSW %04x), second at %08x (SSW %04x)\n",
@@ -176,19 +160,6 @@ static void deliver_fault(struct M68KState *ctx, uint32_t extra_ssw)
 {
     const struct mmu040_fault fault = mmu040_fault;
     const uint32_t ssw = fault.ssw | extra_ssw;
-
-#if EMU68_MMU040_REPORT
-    const uint32_t n = mmu040_report.faults++;
-    if (n < MMU040_REPORT_FAULTS)
-    {
-        mmu040_report.first[n].pc = PC;
-        mmu040_report.first[n].addr = fault.addr;
-        mmu040_report.first[n].ssw = ssw;
-    }
-    mmu040_report.last[n % MMU040_REPORT_FAULTS].pc = PC;
-    mmu040_report.last[n % MMU040_REPORT_FAULTS].addr = fault.addr;
-    mmu040_report.last[n % MMU040_REPORT_FAULTS].ssw = ssw;
-#endif
 
     uint32_t sr = getSR();
 
@@ -229,34 +200,6 @@ static void deliver_fault(struct M68KState *ctx, uint32_t extra_ssw)
         double_fault(ctx, &fault);
 }
 
-#if EMU68_MMU040_REPORT
-/*
-    Counter of DMA transfers in mmu.library is changed. It is incremented with three registers on
-    the stack above the return address. It is decremented by a function called through Supervisor(),
-    the return address to it and to the caller are on the user stack.
-*/
-static void log_dma(bool open)
-{
-    struct mmu040_report *r = &mmu040_report;
-    const uint32_t sp = (getSR() & SR_S) ? getUSP() + 4 : A7 + 12;
-    const uint32_t caller = *(volatile uint32_t *)(uintptr_t)sp;
-    int i = 0;
-
-    if (open) r->dma_opened++; else r->dma_closed++;
-    r->dma_base = A6;
-
-    while (i < MMU040_REPORT_DMA - 1 && r->dma[i].caller != 0 && r->dma[i].caller != caller)
-        i++;
-
-    r->dma[i].caller = caller;
-    if (open) r->dma[i].opened++; else r->dma[i].closed++;
-    r->dma[i].addr = open ? A5 : 0;
-    r->dma[i].flags = open ? D2 : D0;
-    /* ExecBase->ThisTask, ExecBase is at offset 100 of the library base */
-    r->dma[i].task = *(volatile uint32_t *)(uintptr_t)(*(volatile uint32_t *)(uintptr_t)(A6 + 100) + 276);
-}
-#endif
-
 /* Runs under a guard */
 static void interpret_insn(void)
 {
@@ -268,11 +211,6 @@ static void interpret_insn(void)
 
     const uint32_t opcode = *(const uint16_t *)mmu040_fetch(PC, 2);
     uint32_t ext = 0;
-
-#if EMU68_MMU040_REPORT
-    if ((opcode == 0x526e || opcode == 0x536e) && *(const uint16_t *)mmu040_fetch(PC + 2, 2) == 274)
-        log_dma(opcode == 0x526e);
-#endif
 
     /* The second word tells what kind of FPU instruction it is */
     if ((opcode & 0xffc0) == 0xf200)
@@ -300,9 +238,8 @@ static void raise_trace(void)
 }
 
 /* Interpret one instruction, with everything what may happen on the way */
-static void do_step(struct M68KState *ctx)
+static void step(struct M68KState *ctx)
 {
-    REPORT(check_stop(ctx); mmu040_report.stage = 12; mmu040_report.steps++);
     sync_space();
     snapshot_save();
 
@@ -322,16 +259,6 @@ static void do_step(struct M68KState *ctx)
         deliver_fault(ctx, 0);
         return;
     }
-
-#if EMU68_MMU040_REPORT
-    /* Stop here, before the exception handler changes the registers */
-    if (unlikely(mmu040_report.trap_vector != 0 && mmu040_report.fatal == 0))
-    {
-        mmu040_report.fatal = 4;
-        mmu040_report.stop = 1;
-        check_stop(ctx);
-    }
-#endif
 
     mmu040_writeback_allowed = 0;
     mmu040_locked = 0;
@@ -362,11 +289,6 @@ static void do_step(struct M68KState *ctx)
     sync_space();
 }
 
-static void step(struct M68KState *ctx)
-{
-    MEASURE(cyc_step, do_step(ctx));
-}
-
 static uint32_t irq_level;
 
 static void raise_irq(void)
@@ -388,7 +310,6 @@ static void process_irq(struct M68KState *ctx)
 
     if (level == 7 || level > ((getSR() & SR_IPL) >> SRB_IPL))
     {
-        REPORT(mmu040_report.stage = 13; mmu040_report.irqs++);
         irq_level = level;
         sync_space();
         snapshot_save();
@@ -469,7 +390,6 @@ static void recover_unit(struct M68KState *ctx)
     if (rec == NULL)
     {
         M68K_SaveContext(ctx);
-        REPORT(mmu040_report.fatal_elr = mmu040_host_pc; mmu040_report.fatal_far = mmu040_fault.addr; mmu040_report.stopped = 1; mmu040_report.fatal = 3);
         kprintf("[MMU] Access fault at unknown location, PC=%p, LR=%p, address %08x\n",
             mmu040_host_pc, mmu040_host_lr, mmu040_fault.addr);
         M68K_PrintContext(ctx);
@@ -544,8 +464,7 @@ static void jit_loop(struct M68KState *ctx)
             const uint32_t spaces = mmu040_remap_pending;
 
             mmu040_remap_pending = 0;
-            MEASURE(cyc_lru, M68K_LRUInvalidateSpaces(spaces));
-            REPORT(mmu040_report.remaps++);
+            M68K_LRUInvalidateSpaces(spaces);
         }
 
         if (unlikely(PC & 1))
@@ -557,8 +476,6 @@ static void jit_loop(struct M68KState *ctx)
                 return;
             continue;
         }
-
-        REPORT(check_stop(ctx); mmu040_report.stage = 10; mmu040_report.pcs[mmu040_report.pc_idx++ % MMU040_REPORT_PCS] = PC);
 
         const bool super = (getSR() & SR_S) != 0;
         const uint32_t key = PC | (super ? 1 : 0);
@@ -591,23 +508,18 @@ static void jit_loop(struct M68KState *ctx)
 
             M68K_SaveContext(ctx);
 
-            struct M68KTranslationUnit *unit;
-            MEASURE(cyc_find, unit = M68K_FindUnitMMU(key));
+            struct M68KTranslationUnit *unit = M68K_FindUnitMMU(key);
 
-            REPORT(mmu040_report.units++);
             if (unit == NULL)
             {
                 const uint64_t epoch = ctx->JIT_EPOCH;
 
-                MEASURE(cyc_translate, unit = M68K_GetTranslationUnit((uint16_t *)(uintptr_t)(key & ~1)));
+                unit = M68K_GetTranslationUnit((uint16_t *)(uintptr_t)(key & ~1));
 
                 /* Some units were removed to make place for this one */
                 if (ctx->JIT_EPOCH != epoch)
                     mmu040_units_removed();
-                REPORT(mmu040_report.translated++);
             }
-            else
-                REPORT(mmu040_report.reused++);
 
             M68K_LRUInsert(unit);
             code = unit->mt_HostEntryPoint;
@@ -624,11 +536,8 @@ static void jit_loop(struct M68KState *ctx)
         slot = NULL;
 
         ARMCode = (void *)code;
-        REPORT(mmu040_report.stage = 11);
 
-        int aborted;
-        MEASURE(cyc_jit, aborted = mmu040_guard_call(M68K_FastLoopMMU));
-        REPORT(mmu040_report.cyc_last = mmu040_cycles());
+        const int aborted = mmu040_guard_call(M68K_FastLoopMMU);
 
         if (unlikely(aborted))
         {
@@ -674,13 +583,10 @@ bool mmu040_update_mode(struct M68KState *ctx)
     if (wanted != (mmu040_active != 0))
     {
         M68K_SaveContext(ctx);
-        REPORT(mmu040_report.on_pc = ctx->PC; mmu040_report.stage = 1; mmu040_report.cyc_start = mmu040_cycles(); __asm__ volatile("mrs %0, CNTPCT_EL0":"=r"(mmu040_report.start)));
         M68K_FlushAllUnits();
-        REPORT(mmu040_report.stage = 2);
         kprintf("[MMU] 68040 MMU %s at PC=%08x: TC=%04x URP=%08x SRP=%08x ITT0=%08x ITT1=%08x DTT0=%08x DTT1=%08x\n",
             wanted ? "on" : "off", ctx->PC, ctx->TCR, ctx->URP, ctx->SRP, ctx->ITT0, ctx->ITT1, ctx->DTT0, ctx->DTT1);
         mmu040_set_active(wanted);
-        REPORT(mmu040_report.stage = 7);
         mmu040_remap_pending = 0;
         ctx->MMU_STEP = 0;
         M68K_LoadContext(ctx);

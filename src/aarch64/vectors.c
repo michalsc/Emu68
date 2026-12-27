@@ -19,7 +19,6 @@
 #include "intc.h"
 #include "globals.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 
 #define FULL_CONTEXT 0
 
@@ -748,21 +747,6 @@ static int SYSReadValFromAddr_unlocked(uint64_t *value, uint64_t *value2, int si
         if (__m68k_state->INTF.PPC && far <= INTREQR + 1 && far + size > INTREQR + 1)
             *value |= 0x08ULL << (8 * (far + size - 1 - (INTREQR + 1)));
     }
-
-#if EMU68_MMU040_REPORT
-    /* Any system reads the keyboard here. Look for Ctrl + Help, which asks for the MMU report */
-    if (far == CIAASDR && size == 1)
-    {
-        static bool ctrl;
-        const uint8_t raw = ~*value;
-        const uint8_t key = (raw >> 1) | (raw << 7);
-
-        if ((key & 0x7f) == 0x63)
-            ctrl = (key & 0x80) == 0;
-        else if (key == 0x5f && ctrl)
-            mmu040_report.requested = 1;
-    }
-#endif
 
     if (far == CIAAPRA) {
         if (globals.swap_df0_with_dfx && spoof_df0_id) {
@@ -2430,7 +2414,6 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
 
     if (!handled)
     {
-        REPORT(mmu040_report.fatal_elr = elr; mmu040_report.fatal_esr = esr; mmu040_report.fatal_far = far; mmu040_report.fatal = 1);
         kprintf("[JIT:SYS] Exception with vector %04x on CPU%d. ELR=%p, SPSR=%08x, ESR=%p, FAR=%p\n", vector, cpu_id, elr, spsr, esr, far);
         kprintf("[JIT:SYS] Failed instruction: %08x\n", LE32(*(uint32_t*)elr));
         uint32_t *ptr = (uint32_t *)elr;

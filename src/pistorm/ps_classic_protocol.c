@@ -13,7 +13,6 @@
 #include "config.h"
 #include "support.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 #include "tlsf.h"
 #include "ps_protocol.h"
 #include "M68k.h"
@@ -1021,8 +1020,6 @@ void ps_housekeeper()
 #if EMU68_HOUSEKEEPER_STATS
             CheckStats();
 #endif
-            REPORT(mmu040_report_poll());
-
             uint32_t pin = LE32(*(gpio + 13));
             __m68k_state->INTF.IPL = (pin & (1 << PIN_IPL_ZERO)) ? 0 : 1;
 

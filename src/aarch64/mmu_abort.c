@@ -19,7 +19,6 @@
 #include <stdbool.h>
 #include "support.h"
 #include <emu68/m68k/mmu040.h>
-#include <emu68/m68k/mmu040_report.h>
 
 /* aarch64/vectors.c */
 void SYSBusRead(uint64_t phys, uint64_t size, uint64_t *out);
@@ -469,8 +468,6 @@ static inline void put_reg(uint32_t reg, uint64_t value, uint64_t *ctx)
     if (rt2 != 0xff && phys >= 0x00a00000)
         return false;
 
-    REPORT(mmu040_report.bus++);
-
     if (write)
     {
         uint64_t hi = get_reg(rt, ctx);
@@ -522,7 +519,7 @@ static inline void put_reg(uint32_t reg, uint64_t value, uint64_t *ctx)
     return true;
 }
 
-static int handle_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
+int mmu040_data_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
 {
     const uint32_t half = far >> 32;
     const uint32_t opcode = LE32(*(uint32_t *)elr);
@@ -535,8 +532,6 @@ static int handle_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
     if (!mmu040_guarded && mmu040_jit_fetch && (half == 0 || half == 1 || half == 0xffffffff) &&
         decode(opcode, ctx, &a) && !a.write && !a.exclusive && !a.simd && a.size <= 8)
     {
-        REPORT(mmu040_report.direct++; mmu040_report.direct_elr = elr);
-
         for (int i = 0; i < a.count; i++)
         {
             uint64_t v[2] = { 0, 0 };
@@ -559,10 +554,7 @@ static int handle_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
         return 0;
 
     if (likely(fast_bus_access(ctx, elr, opcode)))
-    {
-        REPORT(mmu040_report.aborts++; mmu040_report.last_elr = elr; mmu040_report.last_far = far);
         return 1;
-    }
 
     /* Cache maintenance by address, ignore */
     if ((opcode & 0xfff80000) == 0xd5080000)
@@ -570,8 +562,6 @@ static int handle_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
         __asm__ volatile("msr ELR_EL1, %0"::"r"(elr + 4));
         return 1;
     }
-
-    REPORT(mmu040_report.aborts++; mmu040_report.last_elr = elr; mmu040_report.last_far = far);
 
     if (!decode(opcode, ctx, &a))
         return 0;
@@ -661,8 +651,6 @@ static int handle_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
         }
     }
 
-    REPORT(mmu040_report.bus++);
-
     for (int i = 0; i < a.count; i++)
     {
         uint64_t v[2] = { 0, 0 };
@@ -685,13 +673,4 @@ static int handle_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
 
     skip_insn(elr, &a, ctx);
     return 1;
-}
-
-int mmu040_data_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
-{
-    int handled;
-
-    MEASURE(cyc_abort, handled = handle_abort(ctx, elr, esr, far));
-
-    return handled;
 }

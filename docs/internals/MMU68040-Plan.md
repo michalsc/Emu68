@@ -42,9 +42,7 @@ conta giusto. Anche `dwc2usb.device` (0.12 e 0.14, `src/xfer_bulk.c`) non chiude
 Senza BoingTooth `MuFastZero ON` termina (27/12/2026). La correzione di BoingTooth è nel suo commit `8d1d6ee`, non ancora provata su hardware.
 Il blocco di ShapeShifter con `REMAP8K` è un caso a parte: la guida di `mmu.library` dice che non sono compatibili.
 
-Senza seriale, un kernel compilato con `ENABLE_MMU040_REPORT=ON` mostra a schermo un rapporto dopo un errore fatale o premendo
-Ctrl + Help. Si ferma anche a MMU accesa su address error e istruzione illegale, e mostra codice, task e stack. Su HDMI elenca anche i task di Exec.
-Poi la macchina resta ferma. I tasti funzionano finché il software 68k legge la tastiera.
+I rapporti citati sopra venivano da una schermata di diagnosi (`ENABLE_MMU040_REPORT`, Ctrl + Help), tolta il 27/12/2026.
 
 Il piano nasce dalla lettura dei sorgenti, dal manuale MC68040UM, da WinUAE e QEMU e dalla
 [issue 274](https://github.com/michalsc/Emu68/issues/274).
@@ -62,7 +60,7 @@ Differenze del codice rispetto al testo che segue:
   temporanei: dopo un fault si riprendono da lì. Con SysInfo la versione `81c80c6`, che si fermava a ogni confine di pagina, perdeva il 26%
   in Dhrystone a MMU accesa (716.824 contro 973.825). Con `4351c34` la perdita è del 6% (919.389); MFLOPS uguali (1095 contro 1096),
   Chip 1,00 contro 1,07. LawBreaker e le nove prove in Linux danno ancora il risultato giusto (prove 6, 7 e 8: 11, 23 e 10 secondi).
-  Senza `ENABLE_MMU040_REPORT` (tre misure) la perdita in Dhrystone è del 2,3% (955.270 contro 978.126); Chip è sempre 1,00 contro 1,07.
+  Senza la schermata di diagnosi, poi tolta (tre misure), la perdita in Dhrystone è del 2,3% (955.270 contro 978.126); Chip è sempre 1,00 contro 1,07.
 - Gli accessi al bus 68k più comuni hanno un percorso breve in `mmu_abort.c`, per ridurre la perdita su Chip: con
   `049105b` è tornato a 1,07, come a MMU spenta. Le coppie di registri restano due accessi separati da 0xA00000 in su, perché INTENA e
   INTREQ sono seguiti in base all'indirizzo scritto. Con `594ea1a` SysInfo, LawBreaker, le nove prove in Linux e l'uso normale sono a posto.

@@ -4,7 +4,6 @@ set(PROJECT_VERSION 26.0)
 
 option(ENABLE_DISASM "Enable disassembler" OFF)
 option(ENABLE_MMU040 "Enable 68040 MMU emulation" ON)
-option(ENABLE_MMU040_REPORT "Show a report about the MMU after a fatal error or when Ctrl+Help is pressed" OFF)
 option(ENABLE_SWD_68K "Enable optional 68k SWD debug/automation agent (BCM2712)" OFF)
 
 include(cmake/verstring.cmake)
@@ -377,7 +376,6 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                 add_compile_definitions(PISTORM_CLASSIC)
                 list(APPEND BASE_FILES
                     src/pistorm/ps_classic_protocol.c
-                    src/raspi/mmu_report.c
                     src/pistorm/cpld.c
                     src/pistorm/libxsvf/xsvf.c
                     src/pistorm/libxsvf/tap.c
@@ -423,10 +421,6 @@ add_link_options(
     -Wl,--format=elf64-bigaarch64
     -T ${LINKER_SCRIPT}
 )
-
-if(ENABLE_MMU040_REPORT)
-    add_compile_definitions(EMU68_MMU040_REPORT=1)
-endif()
 
 if(ENABLE_MMU040)
     add_compile_definitions(EMU68_MMU040=1)
