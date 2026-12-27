@@ -190,6 +190,10 @@ void FRESTORE(uint32_t opcode)
     if ((state & 0xff000000) == 0) {
         resetFPUState();
     }
+    /* In postincrement mode skip the rest of 28 bytes long IDLE frame of 68881 */
+    else if (mode == 3 && ((state >> 16) & 0xff) == 0x18) {
+        setA<uint32_t>(reg, getA<uint32_t>(reg) + 28 - 4);
+    }
 }
 
 void ILLEGAL_LINE_F(uint32_t)
