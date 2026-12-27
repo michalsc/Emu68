@@ -80,7 +80,7 @@ Main overlay controlling behavior of Emu68 with following parameters:
 | ``z3_disable``        | Disables all virtual Zorro boards of Emu68, including the one with boot-time drivers          |
 | ``m68k_jit_size=num`` | Size of the M68k JIT cache in megabytes, default is 64                                        |
 | ``ppc_enable``        | Activates PPC JIT translator running in parallel on another AArch64 CPU core                  |
-| ``ppc_jit_size=num``  | Size of the PPC JIT cache in megabytes, default is 64. Used only with ``ppc_enable``          |
+| ``ppc_jit_size=num``  | Size of the PPC JIT cache in megabytes, default is 64. Used only if PPC is enabled            |
 | ``ICNT=num``          | Maximal number of m68k instructions per JIT block, 1 to 256, default is 256                   |
 | ``CCRD=num``          | Maximal scan depth for CCR optimizer in instructions, 0 (off) to 31, default is 20            |
 | ``IRNG=num``          | Maximal distance for branch inlining in bytes, 0 (off) to 65535, default is 8191              |
@@ -91,6 +91,12 @@ Main overlay controlling behavior of Emu68 with following parameters:
 | ``args=text``         | Stores ``text`` in the ``args`` property of the ``/emu68`` node. Emu68 itself does not use it |
 
 Values outside of the allowed range are adjusted to the nearest valid one.
+
+### ppc.dtbo
+
+This is a parameter-less overlay. When loaded, it activates the PPC JIT translator, exactly like the
+``ppc_enable`` parameter of emu68.dtbo does. It is sufficient to use one of them. The size of PPC JIT cache
+can be still adjusted with the ``ppc_jit_size`` parameter of emu68.dtbo.
 
 ### diagnostic.dtbo
 
