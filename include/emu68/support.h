@@ -109,6 +109,8 @@ static inline void wr8(uintptr_t iobase, uint8_t value) {
     *(volatile uint8_t *)(iobase) = value;
 }
 
+int normalize_decimal(double *value);
+
 typedef void (*putc_func)(void *data, char c);
 void vkprintf_raw(putc_func putc_f, void *putc_data, const char * format, va_list args);
 void vkprintf_pc(putc_func putc_f, void *putc_data, const char * format, va_list args);

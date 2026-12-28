@@ -66,7 +66,26 @@ int my_log10(double v)
         } 
     } while ((max - min) > 1);
 
-    return mid;
+    /* The midpoint rounds towards zero for negative exponents. */
+    return min;
+}
+
+int normalize_decimal(double *value)
+{
+    if (*value == 0.0)
+        return 0;
+
+    int exp = my_log10(*value);
+    *value /= my_pow10(exp);
+
+    /* Rounding upwards can carry the leading digit into the next decade. */
+    if (*value == 10.0)
+    {
+        *value = 1.0;
+        exp++;
+    }
+
+    return exp;
 }
 
 static int int_strlen(char *buf)
@@ -188,15 +207,7 @@ static void int_ftoa(char *buf, double value)
         value = -value;
     }
 
-    if (value == 0.0) {
-        exp = 0;
-        value = 0;
-    }
-    else
-    {
-        exp = my_log10(value);
-        value /= my_pow10(exp);
-    }
+    exp = normalize_decimal(&value);
 
     c = (int)value;
     *buf++ = '0' + c;

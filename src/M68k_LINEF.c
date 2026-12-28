@@ -136,9 +136,6 @@ double const __attribute__((used)) FPUConstants[128] = {
     [C_LG7] =       1.479819860511658591e-01,
 };
 
-double my_pow10(int exp);
-int my_log10(double v);
-
 double PackedToDouble(packed_t value)
 {
     double ret = 0.0;
@@ -224,8 +221,7 @@ packed_t DoubleToPacked(double value, int k)
     if (prec > 16)
         prec = 16;
 
-    exp = my_log10(value);
-    value /= my_pow10(exp);
+    exp = normalize_decimal(&value);
 
     c = (int)value;
     ret.c[3] = c;
