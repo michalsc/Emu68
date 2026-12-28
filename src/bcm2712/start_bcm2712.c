@@ -16,6 +16,7 @@
 #include "devicetree.h"
 #include "globals.h"
 #include "guest_tree.h"
+#include "legacy_bcm2712.h"
 #include "libdeflate.h"
 #include "mmu.h"
 #include "support.h"
@@ -125,52 +126,13 @@ void bcm2712_map_mmio_and_dt(void)
 {
     /* Map all peripherals and rewrite the device tree accordingly */
     platform_map_devices();
-
-    /*
-     * The same registers at a second address, which m68k programs have built in: the 1 MHz timer (timing.h), SDHCI and
-     * GIO_AON (brcm-emmc) and the message interrupts of the RP1 (APBS, xhci). They are inside of the blocks mapped
-     * above. mmu_map_device_at() does not map a block twice, so this is done here, and "ranges" does not list them.
-     */
-    addressSpaceAllocFixed(0xf2003000u, 0x00001000u, "BCM2712 SysTimer");
-    addressSpaceAllocFixed(0xf2484000u, 0x00001000u, "BCM2712 RP1 APBS");
-    addressSpaceAllocFixed(0xf2517000u, 0x00001000u, "BCM2712 GIO_AON");
-    addressSpaceAllocFixed(0xf2fff000u, 0x00001000u, "BCM2712 SDHCI");
-    mmu_map(0x107c003000ULL, 0xf2003000ULL, 0x1000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x1000fff000ULL, 0xf2fff000ULL, 0x1000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x107d517000ULL, 0xf2517000ULL, 0x1000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x1f00108000ULL, 0xf2484000ULL, 0x1000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
+    bcm2712_map_legacy_addresses();
     __asm__ volatile("dsb sy; tlbi vmalle1; dsb sy; isb" ::: "memory");
 
     kprintf("[MMIO] BCM2712 aggregate windows: RP1=0xf3000000(4M) VC7=0xf4000000(32M) AXI=0xf6000000(32M)\n");
 
-    of_node_t *emu68_node = dt_find_node("/emu68");
-
-    /* Publish aggregate 40-bit -> 32-bit MMIO windows (<phys_hi phys_lo m68k_va size>) */
-    of_node_t *mmio_node = dt_make_node("bcm2712-mmio");
-    if (mmio_node) {
-        uint32_t rp1_win[4]     = { 0x0000001fu, 0x00000000u, 0xf3000000u, 0x00400000u };
-        uint32_t soc_vc7_win[4] = { 0x00000010u, 0x7c000000u, 0xf4000000u, 0x02000000u };
-        uint32_t soc_axi_win[4] = { 0x00000010u, 0x00000000u, 0xf6000000u, 0x02000000u };
-        dt_add_property(mmio_node, "rp1", rp1_win, sizeof(rp1_win));
-        dt_add_property(mmio_node, "soc-vc7", soc_vc7_win, sizeof(soc_vc7_win));
-        dt_add_property(mmio_node, "soc-axi", soc_axi_win, sizeof(soc_axi_win));
-        dt_add_node(emu68_node, mmio_node);
-    }
-
     extern void bcm2712_v3d_init(void);
     bcm2712_v3d_init();
-    of_node_t *v3d_node = dt_make_node("bcm2712-v3d");
-    if (v3d_node) {
-        uint32_t v3d_regs[4] = { 0xf2c00000u, 0xf2c04000u, 0xf2c0c800u, 0xf5200000u };
-        uint32_t v3d_ver = 71u;
-        dt_add_property(v3d_node, "reg", v3d_regs, sizeof(v3d_regs));
-        dt_add_property(v3d_node, "version", &v3d_ver, 4);
-        dt_add_node(emu68_node, v3d_node);
-    }
 
     volatile uint32_t *hvs = (volatile uint32_t *)0xf4580000ULL;
     uint32_t hvs_ver = __builtin_bswap32(hvs[0x000 / 4]);
@@ -185,19 +147,7 @@ void bcm2712_map_mmio_and_dt(void)
             hvs_ver, is_d0 ? "D0" : "C0", hvs_cxm, hvs_ubm, ch0_ctrl, ch0_stat, ch0_dl & 0xfffu);
     kprintf("[HVS] BCM2712 Mailbox @ 0xf4013880, RP1 CFE CSI0/1 @ 0xf3110000 (192 KiB)\n");
 
-    of_node_t *hvs_node = dt_make_node("bcm2712-hvs");
-    if (hvs_node) {
-        uint32_t hvs_reg[2]  = { 0xf4580000u, 0x0001a000u };
-        uint32_t mbox_reg[2] = { 0xf4013880u, 0x00000040u };
-        uint32_t cfe_reg[2]  = { 0xf3110000u, 0x00030000u };
-        dt_add_property(hvs_node, "reg", hvs_reg, sizeof(hvs_reg));
-        dt_add_property(hvs_node, "mbox-reg", mbox_reg, sizeof(mbox_reg));
-        dt_add_property(hvs_node, "cfe-reg", cfe_reg, sizeof(cfe_reg));
-        dt_add_property(hvs_node, "version", &hvs_ver, 4);
-        dt_add_property(hvs_node, "cxm-size", &hvs_cxm, 4);
-        dt_add_property(hvs_node, "ubm-size", &hvs_ubm, 4);
-        dt_add_node(emu68_node, hvs_node);
-    }
+    bcm2712_add_legacy_nodes(hvs_ver, hvs_cxm, hvs_ubm);
 
     /* Release RP1 GPIO 32 (Bank 1, Pin 4 = ETH_RST_N) so BCM54213PE GbE PHY is online */
     {
@@ -224,93 +174,11 @@ void bcm2712_map_mmio_and_dt(void)
         kprintf("[XHCI] RP1 xHCI0 @ 0xf3200000 (ver=0x%04x), xHCI1 @ 0xf3300000 (ver=0x%04x), RP1 GbE @ 0xf3100000 (PHY reset released)\n",
                 v0, v1);
 
-        of_node_t *xhci_node = dt_make_node("bcm2712-xhci");
-        if (xhci_node) {
-            uint32_t xhci_reg[4]  = { 0xf3200000u, 0x00010000u, 0xf3300000u, 0x00010000u };
-            uint32_t xhci_irqs[2] = { 191u, 196u }; /* MIP0 SPI 128+31, 128+36 */
-            uint32_t dma_hi       = 0x00000010u;    /* PCIe2 RC_BAR2 inbound DRAM @ 0x10_0000_0000 */
-            dt_add_property(xhci_node, "reg", xhci_reg, sizeof(xhci_reg));
-            dt_add_property(xhci_node, "gic-irqs", xhci_irqs, sizeof(xhci_irqs));
-            dt_add_property(xhci_node, "dma-hi", &dma_hi, 4);
-            dt_add_node(emu68_node, xhci_node);
-        }
-
-        of_node_t *eth_node = dt_make_node("bcm2712-eth");
-        if (eth_node) {
-            uint32_t eth_reg[2]   = { 0xf3100000u, 0x00004000u };
-            uint32_t phy_rst[3]   = { 0xf30d4000u, 0xf30e4000u, 0xf30f4000u };
-            uint32_t eth_irq      = 166u;        /* MIP0 SPI 128+6 */
-            uint32_t eth_msix_set = 0xf3108020u; /* RP1 APBS + 0x08 + 4*6 (MSIX_CFG(6)) */
-            uint32_t dma_hi       = 0x00000010u;
-            dt_add_property(eth_node, "reg", eth_reg, sizeof(eth_reg));
-            dt_add_property(eth_node, "phy-reset-regs", phy_rst, sizeof(phy_rst));
-            dt_add_property(eth_node, "gic-irq", &eth_irq, 4);
-            dt_add_property(eth_node, "msix-set", &eth_msix_set, 4);
-            dt_add_property(eth_node, "dma-hi", &dma_hi, 4);
-            dt_add_node(emu68_node, eth_node);
-        }
-
-        of_node_t *pcie1_node = dt_make_node("bcm2712-pcie1");
-        if (pcie1_node) {
-            uint32_t p1_reg[2]  = { 0xf6110000u, 0x00010000u };
-            uint32_t p1_virt[2] = { 0x80000000u, 0x30000000u };
-            uint32_t p1_phys[2] = { 0x0000001bu, 0x00000000u };
-            uint32_t p1_bus[2]  = { 0x00000000u, 0xc0000000u };
-            dt_add_property(pcie1_node, "reg", p1_reg, sizeof(p1_reg));
-            dt_add_property(pcie1_node, "bar-virt", p1_virt, sizeof(p1_virt));
-            dt_add_property(pcie1_node, "bar-phys", p1_phys, sizeof(p1_phys));
-            dt_add_property(pcie1_node, "bar-bus", p1_bus, sizeof(p1_bus));
-            dt_add_node(emu68_node, pcie1_node);
-        }
-
-        of_node_t *gic_node = dt_make_node("bcm2712-gic400");
-        if (gic_node) {
-            uint32_t gic_reg[4] = { 0xf2480000u, 0x00001000u, 0xf2481000u, 0x00002000u };
-            dt_add_property(gic_node, "reg", gic_reg, sizeof(gic_reg));
-            dt_add_node(emu68_node, gic_node);
-        }
-
-        /* Expose BCM2712 VPU Property Mailbox @ 0xf4013880 via /aliases/mailbox so
-         * stock Emu68 mailbox.resource works out-of-the-box on Pi 5 / CM5. */
-        of_node_t *mbox_node = dt_make_node("bcm2712-mbox");
-        if (mbox_node) {
-            uint32_t ac = 1u;
-            uint32_t mbox_reg[2] = { 0xf4013880u, 0x00000040u };
-            dt_add_property(mbox_node, "#address-cells", &ac, 4);
-            dt_add_property(mbox_node, "reg", mbox_reg, sizeof(mbox_reg));
-            dt_add_node(emu68_node, mbox_node);
-
-            of_node_t *aliases = dt_find_node("/aliases");
-            if (aliases) {
-                static const char mbox_path[] = "/emu68/bcm2712-mbox";
-                of_property_t *ap = dt_find_property(aliases, "mailbox");
-                if (ap) {
-                    ap->op_value  = (void *)mbox_path;
-                    ap->op_length = sizeof(mbox_path);
-                } else {
-                    dt_add_property(aliases, "mailbox", mbox_path, sizeof(mbox_path));
-                }
-            }
-        }
-
-        /* Expose BCM2712 integrated Synopsys DWC2 USB OTG controller under /emu68/bcm2712-dwc2 (GIC SPI 73 = INTID 105) */
+        /* BCM2712 integrated Synopsys DWC2 USB OTG controller (GIC SPI 73 = INTID 105) */
         {
             volatile uint32_t *dwc2 = (volatile uint32_t *)0xf6480000ULL;
             uint32_t snpsid = __builtin_bswap32(dwc2[0x40 / 4]);
             kprintf("[DWC2] BCM2712 DWC2 OTG @ 0xf6480000 (GSNPSID=0x%08x, GIC IRQ 105)\n", snpsid);
-
-            of_node_t *dwc2_node = dt_make_node("bcm2712-dwc2");
-            if (dwc2_node) {
-                uint32_t dwc2_reg[2] = { 0xf6480000u, 0x00010000u };
-                uint32_t dwc2_irq    = 105u;        /* GIC SPI 73 -> INTID 32+73 = 105 */
-                uint32_t dwc2_mbox   = 0xf4013880u; /* BCM2712 VPU Property Mailbox */
-                uint32_t dwc2_timer  = 0xf4003000u; /* BCM2712 1 MHz System Timer */
-                dt_add_property(dwc2_node, "reg", dwc2_reg, sizeof(dwc2_reg));
-                dt_add_property(dwc2_node, "gic-irq", &dwc2_irq, 4);
-                dt_add_property(dwc2_node, "mailbox", &dwc2_mbox, 4);
-                dt_add_property(dwc2_node, "systimer", &dwc2_timer, 4);
-                dt_add_node(emu68_node, dwc2_node);
-            }
         }
     }
 
@@ -399,7 +267,7 @@ void bcm2712_map_mmio_and_dt(void)
                 /* On CM5, AON GPIO 5 is repurposed from SD_CD_N (active-low) to ANT1.
                  * Driving ANT1 high makes the SDHCI controller see card-removed unless
                  * CFG_CTRL (SDHCI+0x400) forces SDCD_N test override (bit31=1, bit30=0). */
-                volatile uint32_t *sdhci_cfg = (volatile uint32_t *)0xf2fff400ULL;
+                volatile uint32_t *sdhci_cfg = (volatile uint32_t *)0xf6fff400ULL;
                 uint32_t cfg = __builtin_bswap32(*sdhci_cfg);
                 *sdhci_cfg = __builtin_bswap32((cfg | (1u << 31)) & ~(1u << 30));
 
@@ -454,17 +322,6 @@ void bcm2712_map_mmio_and_dt(void)
         uint32_t sd2_ver  = __builtin_bswap32(sd2[0xfc / 4]);
         uint32_t sd2_stat = __builtin_bswap32(sd2[0x24 / 4]);
         kprintf("[WIFI] BCM2712 SDIO2 @ 0xf7100000: ver=0x%08x stat=0x%08x WL_ON=1\n", sd2_ver, sd2_stat);
-
-        of_node_t *sd2_node = dt_make_node("bcm2712-sdio2");
-        if (sd2_node) {
-            uint32_t sd2_reg[2]  = { 0xf7100000u, 0x00001000u };
-            uint32_t mbox_reg[2] = { 0xf4013880u, 0x00000040u };
-            uint32_t clk_hz      = 200000000u;
-            dt_add_property(sd2_node, "reg", sd2_reg, sizeof(sd2_reg));
-            dt_add_property(sd2_node, "mbox-reg", mbox_reg, sizeof(mbox_reg));
-            dt_add_property(sd2_node, "clock-hz", &clk_hz, 4);
-            dt_add_node(emu68_node, sd2_node);
-        }
     }
 }
 

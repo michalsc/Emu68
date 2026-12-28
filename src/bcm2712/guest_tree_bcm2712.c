@@ -9,6 +9,7 @@
 */
 
 #include "guest_tree.h"
+#include "guest_tree_bcm2712.h"
 
 #include <stdint.h>
 
@@ -23,15 +24,6 @@
  */
 
 /*
- * The window of PCIe1, the external connector. It is not the one of the firmware: a driver programs the bridge with
- * what the tree says, and the PCI address is above the window to the memory (0 to 2 GiB).
- */
-#define PCIE1_WINDOW_PHYS       0x1b00000000ULL
-#define PCIE1_WINDOW_VIRT       0x80000000u
-#define PCIE1_WINDOW_PCI        0xc0000000u
-#define PCIE1_WINDOW_SIZE       0x30000000u
-
-/*
  * What the m68k sees besides the window of PCIe1, and where. On other boards this comes from the "ranges" of the
  * firmware's tree. Here they cover more than 100 GiB, and m68k has 2 GiB of addresses for all devices.
  *
@@ -43,13 +35,13 @@ static const struct {
     uint32_t virt;
     const char* name;
 } DEVICES[] = {
-    { 0x1f00000000ULL, 0x00400000u, 0xf3000000u, "BCM2712 RP1" },
-    { 0x107c000000ULL, 0x02000000u, 0xf4000000u, "BCM2712 VC7/SoC" },     /* HDMI, HVS, mailbox, timer, GPIO */
-    { 0x1000000000ULL, 0x02000000u, 0xf6000000u, "BCM2712 Main-AXI" },    /* DMA, PCIe bridges, DWC2, SD, SDIO */
-    { 0x107fff9000ULL, 0x00003000u, 0xf2480000u, "BCM2712 GIC-400" },
-    { 0x1002000000ULL, 0x00004000u, 0xf2c00000u, "BCM2712 V3D 7.1 hub" },
-    { 0x1002008000ULL, 0x00006000u, 0xf2c04000u, "BCM2712 V3D 7.1 core" },
-    { 0x1002030000ULL, 0x00001000u, 0xf2c0c000u, "BCM2712 V3D 7.1 SMS" },
+    { 0x1f00000000ULL, 0x00400000u, RP1_VIRT, "BCM2712 RP1" },
+    { 0x107c000000ULL, 0x02000000u, SOC_VIRT, "BCM2712 VC7/SoC" },     /* HDMI, HVS, mailbox, timer, GPIO */
+    { 0x1000000000ULL, 0x02000000u, AXI_VIRT, "BCM2712 Main-AXI" },    /* DMA, PCIe bridges, DWC2, SD, SDIO */
+    { 0x107fff9000ULL, 0x00003000u, GIC_VIRT, "BCM2712 GIC-400" },
+    { 0x1002000000ULL, 0x00004000u, V3D_HUB_VIRT, "BCM2712 V3D 7.1 hub" },
+    { 0x1002008000ULL, 0x00006000u, V3D_CORE_VIRT, "BCM2712 V3D 7.1 core" },
+    { 0x1002030000ULL, 0x00001000u, V3D_SMS_VIRT, "BCM2712 V3D 7.1 SMS" },
 };
 
 #define RP1                     "/axi/pcie@1000120000/rp1"
@@ -101,7 +93,7 @@ static void mapPcie1Window(void)
  * Some drivers translate the address of the system timer with the first record of its bus, whatever that record covers.
  * The firmware has one record for the whole bus. Of the several it became, the one with the timer has to be the first.
  */
-static void putTimerRecordFirst(void)
+static void putLegacyTimerRecordFirst(void)
 {
     const of_property_t* timer_reg = dt_find_property(dt_find_node(SOC "/timer@7c003000"), "reg");
     struct BusRanges ranges;
@@ -188,7 +180,7 @@ void platform_map_devices(void)
 
     mapPcie1Window();
     guestTreeRewriteAllRanges();
-    putTimerRecordFirst();
+    putLegacyTimerRecordFirst();
     addSocDmaRanges();
     setHvsAddress();
 }
