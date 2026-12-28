@@ -15,6 +15,7 @@
 #include <emu68/ppc/PPCState.hpp>
 #include <emu68/ppc/Emit.hpp>
 #include <emu68/ppc/PPCTranslationUnit.hpp>
+#include <emu68/ppc/PPCLocalState.hpp>
 
 #include "A64.h"
 
@@ -261,15 +262,6 @@ static inline uint32_t GET_EPOCH()
 
 /* Map between PPC integer/special purpose registers and AArch64 registers */
 
-#define GPRn(n) (n)
-#define FPRn(n) (n)
-#define CRn     32
-#define XERn    33
-#define LRn     34
-#define CTRn    35
-#define FPSCRn  36
-#define PCn     37
-
 // Mapping for fixed PPC registers, all -1 regs are dynamically allocated
 constexpr uint8_t INT_REG_MAPPING[] = {
      REG_GPR0,  REG_GPR1,  REG_GPR2,  REG_GPR3,  REG_GPR4,  REG_GPR5,  REG_GPR6,  REG_GPR7, // GPR00 .. GPR07
@@ -278,6 +270,8 @@ constexpr uint8_t INT_REG_MAPPING[] = {
           255,       255,       255,       255,       255,       255,       255,       255, // GPR24 .. GPR31
           255,       255,    REG_LR,   REG_CTR,       255,    REG_PC                        // CR, XER, LR, CTR, FPSCR, PC
 };
+
+static_assert(sizeof(INT_REG_MAPPING) == sizeof(PPCLocalState::pls_RegMap));
 
 constexpr uint8_t FP_REG_MAPPING[] = {
      REG_FPR0,  REG_FPR1,  REG_FPR2,  REG_FPR3,  REG_FPR4,  REG_FPR5,  REG_FPR6,  REG_FPR7, // FPR00 .. FPR07
