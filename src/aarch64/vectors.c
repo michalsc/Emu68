@@ -2424,6 +2424,22 @@ void IRQHandler(uint32_t , uint64_t *)
 
             return;
         }
+
+        /*
+            Not the timer. Complete it at the GIC anyway: without the EOI the interrupt stays active
+            and nothing of the same or lower priority reaches this core any more, or it is taken
+            again at once. 1023 is a spurious read of IAR and must not be completed. Without a GIC
+            (Pi 3) there is nothing to complete here.
+        */
+        if (gic_available()) {
+            if ((id & 0x3ff) == 1023) {
+                return;
+            }
+            gic_write_eoir(id);
+        }
+
+        kprintf("[JIT:SYS] Unexpected IRQ %d on CPU3, timer control %d\n", id & 0x3ff, (uint32_t)tmp);
+        return;
     }
     else if (cpu_id == 0)
     {
