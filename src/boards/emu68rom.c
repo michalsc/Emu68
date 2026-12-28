@@ -172,6 +172,7 @@ static void build_fdt()
     fdt.totalsize = sizeof(struct fdt_header) + 16;
     fdt.version = 17;
     fdt.last_comp_version = 16;
+    fdt.boot_cpuid_phys = fdt_orig->boot_cpuid_phys;
     fdt.size_dt_strings = strings_len;
     fdt.size_dt_struct = data_len * sizeof(uint32_t);
 
