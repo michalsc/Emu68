@@ -18,6 +18,11 @@
 extern "C" {
 #endif
 
+static inline void cpu_wait(void)
+{
+    __asm__ volatile ("wfe");
+}
+
 void arm_flush_cache(uintptr_t addr, uint32_t length);
 void arm_icache_invalidate(uintptr_t addr, uint32_t length);
 void arm_dcache_invalidate(uintptr_t addr, uint32_t length);

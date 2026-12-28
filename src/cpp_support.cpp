@@ -85,12 +85,12 @@ void *operator new(std::size_t sz)
 
     if (sz > 0x80000000) {
         kprintf("[CPP] operator ::new called with size 0x%llx above limits!", sz);
-        while(1) { asm volatile("wfe"); }
+        while(1) { cpu_wait(); }
     } else {
         ptr = tlsf_malloc(tlsf, sz);
         if (ptr == nullptr) {
             kprintf("[CPP] operator ::new: tlsf_malloc returned NULL!");
-            while(1) { asm volatile("wfe"); }
+            while(1) { cpu_wait(); }
         }
     }
 
@@ -104,12 +104,12 @@ void *operator new[](std::size_t sz)
 
     if (sz > 0x80000000) {
         kprintf("[CPP] operator ::new[] called with size 0x%llx above limits!", sz);
-        while(1) { asm volatile("wfe"); }
+        while(1) { cpu_wait(); }
     } else {
         ptr = tlsf_malloc(tlsf, sz);
         if (ptr == nullptr) {
             kprintf("[CPP] operator ::new[]: tlsf_malloc returned NULL!");
-            while(1) { asm volatile("wfe"); }
+            while(1) { cpu_wait(); }
         }
     }
 
