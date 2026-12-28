@@ -424,6 +424,12 @@ add_executable(Emu68.elf
 
 if(${TARGET} STREQUAL "bcm2712" AND ${VARIANT} STREQUAL "pistorm")
     add_dependencies(Emu68.elf firmware_ps32_bcm2712.bin.gz_header)
+elseif(${TARGET} STREQUAL "raspi64" AND ${VARIANT} STREQUAL "pistorm")
+    add_dependencies(Emu68.elf
+        firmware_ps16.bin.gz_header
+        firmware_ps32.bin.gz_header
+        firmware_ps32_stealth.bin.gz_header
+    )
 endif()
 
 # Disable exceptions and RTTI for all C++ files

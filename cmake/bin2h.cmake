@@ -12,9 +12,11 @@ function(bin_to_header target)
     cmake_path(GET target FILENAME TARGET_NAME)
     cmake_path(GET target PARENT_PATH TARGET_PATH)
 
+    set(HEADER "${CMAKE_CURRENT_BINARY_DIR}/include/${TARGET_NAME}.h")
+
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${target}.h
-        COMMAND ${XXD} -i ${TARGET_NAME} > ${CMAKE_CURRENT_BINARY_DIR}/include/${TARGET_NAME}.h
+        OUTPUT "${HEADER}"
+        COMMAND ${XXD} -i ${TARGET_NAME} > "${HEADER}"
         DEPENDS ${target}
         COMMENT "Generating ${TARGET_NAME}.h from binary."
         WORKING_DIRECTORY ${TARGET_PATH}
@@ -23,7 +25,7 @@ function(bin_to_header target)
 
     add_custom_target(
         ${TARGET_NAME}_header ALL
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${target}.h
+        DEPENDS "${HEADER}"
     )
 
 endfunction(bin_to_header)
