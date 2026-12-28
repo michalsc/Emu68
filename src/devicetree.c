@@ -1,5 +1,6 @@
 /*
     Copyright © 2019 Michal Schulz <michal.schulz@gmx.de>
+    Copyright © Emu68 contributors, see AUTHORS
     https://github.com/michalsc
 
     This Source Code Form is subject to the terms of the
@@ -101,6 +102,90 @@ void dt_rem_property(of_node_t *node, of_property_t *prop)
     }
 }
 
+void dt_set_property(of_node_t* node, const char* propname, const void* propvalue, uint32_t proplen)
+{
+    if (node && propname) {
+        of_property_t* old = dt_find_property(node, propname);
+
+        /* Same length: overwrite it, so that the blob of the firmware gets the new value as well */
+        if (old && propvalue && proplen == old->op_length) {
+            memmove(old->op_value, propvalue, proplen);
+            return;
+        }
+
+        /* Add first, the new value may be a part of the old one */
+        dt_add_property(node, propname, propvalue, proplen);
+        dt_rem_property(node, old);
+    }
+}
+
+uint64_t dt_read_cells(const uint32_t* cells, uint32_t count)
+{
+    uint64_t value = 0;
+
+    /* Only the last two cells stay in the value, the ones before are shifted out */
+    for (uint32_t i = 0; i < count; i++) {
+        value = (value << 32) | BE32(cells[i]);
+    }
+
+    return value;
+}
+
+void dt_write_cells(uint32_t* cells, uint32_t count, uint64_t value)
+{
+    if (count > 0) {
+        cells[count - 1] = BE32((uint32_t)value);
+    }
+    if (count > 1) {
+        cells[count - 2] = BE32((uint32_t)(value >> 32));
+    }
+}
+
+bool dt_get_bus_ranges(of_node_t* bus, const char* propname, struct BusRanges* ranges)
+{
+    const of_property_t* property = dt_find_property(bus, propname);
+
+    if (!property) {
+        return false;
+    }
+
+    ranges->records = property->op_value;
+    ranges->child_cells = dt_get_property_value_u32(bus, "#address-cells", DT_DEFAULT_ADDRESS_CELLS, FALSE);
+    ranges->parent_cells =
+        dt_get_property_value_u32(bus->on_parent, "#address-cells", DT_DEFAULT_ADDRESS_CELLS, FALSE);
+    ranges->size_cells = dt_get_property_value_u32(bus, "#size-cells", DT_DEFAULT_SIZE_CELLS, FALSE);
+    ranges->record_cells = ranges->child_cells + ranges->parent_cells + ranges->size_cells;
+    ranges->count = ranges->record_cells ? property->op_length / (ranges->record_cells * sizeof(uint32_t)) : 0;
+
+    return property->op_length != 0;
+}
+
+struct BusRange dt_read_bus_range(const struct BusRanges* ranges, uint32_t index)
+{
+    uint32_t* cells = ranges->records + index * ranges->record_cells;
+    struct BusRange range;
+
+    range.cells = cells;
+    range.child = dt_read_cells(cells, ranges->child_cells);
+    range.parent = dt_read_cells(cells + ranges->child_cells, ranges->parent_cells);
+    range.size = dt_read_cells(cells + ranges->child_cells + ranges->parent_cells, ranges->size_cells);
+
+    return range;
+}
+
+uint32_t* dt_write_bus_range(const struct BusRanges* ranges, uint32_t* out, const struct BusRange* range)
+{
+    /* Three cells of a PCI child address: the first one is not a part of the number, keep it */
+    memcpy(out, range->cells, ranges->child_cells * sizeof(uint32_t));
+    dt_write_cells(out, ranges->child_cells, range->child);
+    out += ranges->child_cells;
+    dt_write_cells(out, ranges->parent_cells, range->parent);
+    out += ranges->parent_cells;
+    dt_write_cells(out, ranges->size_cells, range->size);
+
+    return out + ranges->size_cells;
+}
+
 void dt_add_node(of_node_t *parent, of_node_t *node)
 {
     if (parent == NULL) {
@@ -111,6 +196,27 @@ void dt_add_node(of_node_t *parent, of_node_t *node)
         node->on_parent = parent;
         node->on_next = parent->on_children;
         parent->on_children = node;
+    }
+}
+
+void dt_rem_node(of_node_t* node)
+{
+    if (node && node->on_parent) {
+        of_node_t* child = node->on_parent->on_children;
+        of_node_t* prev = NULL;
+
+        while (child) {
+            if (child == node) {
+                if (prev) {
+                    prev->on_next = node->on_next;
+                } else {
+                    node->on_parent->on_children = node->on_next;
+                }
+                break;
+            }
+            prev = child;
+            child = child->on_next;
+        }
     }
 }
 
