@@ -2658,7 +2658,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             /* Emu68 needs to emit at least one aarch64 opcode, push nop */
             EMIT(ctx, nop());
-            EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
+            ctx->tc_M68kCodePtr++;  /* Skip the displacement word */
+            EMIT_AdvancePC(ctx, 6);
         }
         else
         {
