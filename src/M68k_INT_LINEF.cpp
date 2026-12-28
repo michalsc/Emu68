@@ -14,6 +14,7 @@
 #include <limits>
 
 #include <emu68/m68k/interpreter>
+#include <emu68/m68k/fpu.h>
 
 #include "RegisterMapping.h"
 
@@ -24,19 +25,8 @@ extern "C" {
 #include "disasm.h"
 #include "globals.h"
 
-uint64_t Load96bit(uintptr_t __ignore, uintptr_t base);
-uint64_t Store96bit(uint64_t value, uintptr_t base);
 void invalidate_entire_dcache(void);
 extern struct M68KState *__m68k_state;
-
-typedef union 
-{
-    uint8_t  c[12];
-    uint32_t i[3];
-} packed_t;
-
-double PackedToDouble(packed_t value);
-packed_t DoubleToPacked(double value, int k);
 
 void M68K_LoadContext(struct M68KState *ctx);
 void M68K_SaveContext(struct M68KState *ctx);
