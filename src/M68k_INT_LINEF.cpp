@@ -252,7 +252,10 @@ bool ILLEGAL_LINE_F(uint32_t opcode, uint32_t)
         case 0: out = *(int32_t *)(uintptr_t)addr; break;
         case 1: out = *(float *)(uintptr_t)addr; break;
         case 2: u.u64 = Load96bit(0, addr); out = u.d; break;
-        case 3: p = *(packed_t *)(uintptr_t)addr; out = PackedToDouble(p); break;
+        case 3:
+            p = *(packed_t *)(uintptr_t)addr;
+            safeCall([&]() { out = PackedToDouble(p); });
+            break;
         case 4: out = *(int16_t *)(uintptr_t)addr; break;
         case 5: out = *(double *)(uintptr_t)addr; break;
         case 6: out = *(int8_t *)(uintptr_t)addr; break;
