@@ -78,9 +78,9 @@ Main overlay controlling behavior of Emu68 with following parameters:
 | ``interpreter``       | Enable interpreter which activates when instruction cache is disabled. Alias: ``INT``         |
 | ``vbr_move``          | Requests 68040.library to move VBR to FAST memory                                             |
 | ``z3_disable``        | Disables all virtual Zorro boards of Emu68, including the one with boot-time drivers          |
-| ``m68k_jit_size=num`` | Size of the M68k JIT cache in megabytes, default is 64                                        |
+| ``m68k_jit_size=num`` | Size of the M68k JIT cache in MB, at least 4, rounded up to an even number, default is 64     |
 | ``ppc_enable``        | Activates PPC JIT translator running in parallel on another AArch64 CPU core                  |
-| ``ppc_jit_size=num``  | Size of the PPC JIT cache in megabytes, default is 64. Used only if PPC is enabled            |
+| ``ppc_jit_size=num``  | Size of the PPC JIT cache in MB, limits and default as above. Used only if PPC is enabled     |
 | ``ICNT=num``          | Maximal number of m68k instructions per JIT block, 1 to 256, default is 256                   |
 | ``CCRD=num``          | Maximal scan depth for CCR optimizer in instructions, 0 (off) to 31, default is 20            |
 | ``IRNG=num``          | Maximal distance for branch inlining in bytes, 0 (off) to 65535, default is 8191              |
@@ -175,6 +175,15 @@ This overlay swaps the internal floppy drive DF0 with another one. Use only one 
 This is a parameter-less overlay. When loaded, Emu68 will shadow IDE interface registers
 effectively disallowing AmigaOS to detect any harddrive on the IDE bus. Useful if your
 amiga tends to hang for a long time attempting to detect a non existing harddisk.
+
+### softreset.dtbo
+
+This is a parameter-less overlay. It selects what happens when the Amiga gets reset externally, e.g. with
+Ctrl-Amiga-Amiga. Without the overlay the whole RaspberryPi is restarted. When loaded, only the M68k and PPC, the
+peripherals of the RaspberryPi, the PiStorm firmware (PiStorm32-lite and PiStorm16) and the Amiga are reset, which is
+much faster. If the M68k or PPC does not react to the reset, the whole RaspberryPi is restarted nevertheless.
+
+The overlay has no effect on Pi5, which never restarts entirely on external reset.
 
 ### ntsc.dtbo
 

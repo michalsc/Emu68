@@ -3435,30 +3435,11 @@ void check_cacr()
     }
 }
 
-#ifdef PISTORM_ANY_MODEL
-void do_reset()
-{
-    void ps_send_reset();
-
-#ifndef BCM2712
-    struct Size sz = get_display_size();
-    init_display(sz, NULL, NULL);
-#endif
-
-    ps_send_reset();
-}
-#else
-// Without PiStorm there is no reset line to pulse: the peripherals of the board are brought to a known state
-// instead, and the PowerPC restarts as on the PiStorm targets. RAM is left alone
-void do_reset()
+// Bring the peripherals of the board to a known state. RAM is left alone. The PowerPC has to be paused, since it
+// could use them too
+void reset_hardware()
 {
     extern struct M68KState* __m68k_state;
-    void PPC_PauseForReset(void);
-    void PPC_ResumeAfterReset(void);
-
-    kprintf("[JIT] RESET instruction\n");
-
-    PPC_PauseForReset();
 
     if (gic_available()) {
         gic_irq_disable_all_spis();
@@ -3467,12 +3448,36 @@ void do_reset()
     platform_reset_peripherals();
 
     // An interrupt taken before the lines above belongs to the system that has gone
+#ifdef PISTORM_ANY_MODEL
+    void reset_int_shadow(void);
+    reset_int_shadow();
+#endif
     __m68k_state->INTF.ARM = 0;
     __m68k_state->INTF.ARM_err = 0;
+}
 
+#ifdef PISTORM_ANY_MODEL
+void do_reset()
+{
+    void ps_send_reset();
+
+    ps_send_reset();
+}
+#else
+// Without PiStorm there is no reset line to pulse, only the peripherals of the board are reset, and the PowerPC
+// restarts as on the PiStorm targets
+void do_reset()
+{
+    void PPC_PauseForReset(void);
+    void PPC_ResumeAfterReset(void);
+
+    kprintf("[JIT] RESET instruction\n");
+
+    PPC_PauseForReset();
+    reset_hardware();
     PPC_ResumeAfterReset();
 }
+#endif
 
 // Targets without peripherals to reset
 void __attribute__((weak)) platform_reset_peripherals() {}
-#endif

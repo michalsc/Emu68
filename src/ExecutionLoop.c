@@ -430,7 +430,8 @@ void ProcessIRQ(struct M68KState *ctx)
     uint32_t vector;
     uint32_t vbr;
 
-#ifdef BCM2712
+#ifdef PISTORM_ANY_MODEL
+    /* Leave the JIT or interpreter, the main loop does the reset */
     if (unlikely(ctx->INTF.RESET))
     {
         ARMCode = 0;
@@ -849,11 +850,11 @@ void MainLoop()
     /* The JIT loop is running forever */
     while(1)
     {
-#if defined(BCM2712) && defined(PISTORM)
+#ifdef PISTORM_ANY_MODEL
         if (unlikely(ctx->INTF.RESET)) {
-            extern void bcm2712_handle_kbreset(struct M68KState *ctx);
+            extern void ps_handle_kbreset(struct M68KState *ctx);
             M68K_SaveContext(ctx);
-            bcm2712_handle_kbreset(ctx);
+            ps_handle_kbreset(ctx);
             LRU_InvalidateAll();
             setLastPC(0xffffffff);
             M68K_LoadContext(ctx);

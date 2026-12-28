@@ -161,6 +161,7 @@ set(OVERLAY_FILES
     src/overlays/pal.dts
     src/overlays/ntsc.dts
     src/overlays/noscsi.dts
+    src/overlays/softreset.dts
     src/overlays/logo.dts
     src/overlays/videocore.dts
     src/overlays/pistorm.dts

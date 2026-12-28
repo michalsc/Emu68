@@ -83,6 +83,7 @@ uint32_t get_max_clock_rate(uint32_t clock_id);
 uint32_t get_clock_rate(uint32_t clock_id);
 void setup_serial();
 void get_vc_memory(void **base, uint32_t *size);
+uint32_t get_power_state(uint32_t device_id);
 uint32_t enable_unicam_domain();
 
 #endif // _SUPPORT_RPI_H

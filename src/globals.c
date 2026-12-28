@@ -18,6 +18,7 @@ struct Globals globals = {
     .scsi_disable = false,
     .beamcon0_pal_clear = false,
     .beamcon0_pal_set = false,
+    .soft_reset = false,
 
     .fast_page_zero = true,
 

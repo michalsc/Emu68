@@ -52,6 +52,9 @@ struct mmu_page
     };
 };
 
+/* The pool is taken from the top of RAM, the kernel is moved right below and has to stay 2MB aligned */
+_Static_assert((MMU_POOL_SIZE * sizeof(struct mmu_page)) % SZ_2M == 0, "MMU pool must be a multiple of 2MB");
+
 /* L1 table of the half selected by virt. TTBR may carry ASID/CnP bits, mask them off */
 static inline struct mmu_page *mmu_root(uintptr_t virt)
 {

@@ -636,6 +636,20 @@ void parse_cmdline(const char *cmdline)
 }
 #endif
 
+/*
+    JIT cache size given by user, in megabytes. The memory is taken from the top of RAM and the kernel is
+    moved right below, it has to stay 2MB aligned. The minimum is 4MB, since a single unit can take up to 1MB.
+*/
+static void fix_jit_size(of_property_t *p)
+{
+    uint32_t *size = p->op_value;
+
+    if (*size < 4)
+        *size = 4;
+    else
+        *size = (*size + 1) & ~1;
+}
+
 void make_emu68_node()
 {
     struct of_node *e = dt_find_node("/emu68");
@@ -664,11 +678,19 @@ void make_emu68_node()
         uint32_t size = KERNEL_JIT_PAGES * 2;
         dt_add_property(e, "m68k-jit-size", &size, 4);
     }
+    else
+    {
+        fix_jit_size(dt_find_property(e, "m68k-jit-size"));
+    }
 
     if (!dt_find_property(e, "ppc-jit-size"))
     {
         uint32_t size = KERNEL_JIT_PAGES * 2;
         dt_add_property(e, "ppc-jit-size", &size, 4);
+    }
+    else
+    {
+        fix_jit_size(dt_find_property(e, "ppc-jit-size"));
     }
 
     /* Create vc4-mem property if it doesn't exist */
@@ -747,6 +769,7 @@ void make_emu68_node()
     globals.zorro_disable = !!dt_find_property(e, "disable-zorro");
     globals.fpu_disable = !!dt_find_property(e, "disable-fpu");
     globals.fast_page_zero = !!dt_find_property(e, "fast-page-zero");
+    globals.soft_reset = !!dt_find_property(e, "soft-reset");
 
     const bool is_bcm2711 = dt_is_compatible(dt_find_node(NULL), "brcm,bcm2711");
     const bool is_bcm2712 = dt_is_compatible(dt_find_node(NULL), "brcm,bcm2712");
@@ -1874,6 +1897,130 @@ void MainLoop();
 volatile uint64_t* m68k_counter_addr;
 #endif
 
+/* Set the JIT and debug controls to their defaults, or to the values requested in the device tree */
+static void M68K_SetDefaults(struct M68KState *ctx)
+{
+    of_node_t *node = NULL;
+
+    ctx->JIT_SOFTFLUSH_THRESH = EMU68_WEAK_CFLUSH_LIMIT;
+    ctx->JIT_CONTROL = (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
+    ctx->JIT_CONTROL2 = 0;
+
+    globals.debug = false;
+    globals.disasm = false;
+    globals.debug_not_implemented = false;
+
+    // Enable debug and disassemble if requested through overlay
+    if (dt_find_property(dt_find_node("/emu68/diag"), "enable-debug")) {
+        globals.debug = true;
+    }
+
+    if (dt_find_property(dt_find_node("/emu68/diag"), "enable-disassemble")) {
+        globals.disasm = true;
+    }
+
+    if (dt_find_property(dt_find_node("/emu68/diag"), "debug-not-implemented")) {
+        globals.debug_not_implemented = true;
+    }
+
+
+    /* Enable interpreter on start if requested through overlay */
+    node = dt_find_node("/emu68/defaults");
+    if (node)
+    {
+        if (dt_find_property(node, "enable-interpreter")) {
+            ctx->JIT_CONTROL |= JCCF_INTERPRETER;
+        }
+        if (dt_find_property(node, "enable-soft-cache-flush")) {
+            ctx->JIT_CONTROL |= JCCF_SOFT;
+        }
+        if (dt_find_property(node, "insn-count")) {
+            uint32_t val = dt_get_property_value_u32(node, "insn-count", 0, 0);
+            ctx->JIT_CONTROL = (ctx->JIT_CONTROL & ~(JCCB_INSN_DEPTH_MASK << JCCB_INSN_DEPTH))
+                               | (val << JCCB_INSN_DEPTH);
+        }
+        if (dt_find_property(node, "branch-inline-distance")) {
+            uint32_t val = dt_get_property_value_u32(node, "branch-inline-distance", 0, 0);
+            ctx->JIT_CONTROL = (ctx->JIT_CONTROL & ~(JCCB_INLINE_RANGE_MASK << JCCB_INLINE_RANGE))
+                               | (val << JCCB_INLINE_RANGE);
+        }
+        if (dt_find_property(node, "chip-slowdown")) {
+            ctx->JIT_CONTROL2 |= JC2F_CHIP_SLOWDOWN;
+        }
+        if (dt_find_property(node, "dbf-slowdown")) {
+            ctx->JIT_CONTROL2 |= JC2F_DBF_SLOWDOWN;
+        }
+        if (dt_find_property(node, "blitter-wait")) {
+            ctx->JIT_CONTROL2 |= JC2F_BLITWAIT;
+        }
+        if (dt_find_property(node, "ccr-scan-depth")) {
+            uint32_t val = dt_get_property_value_u32(node, "ccr-scan-depth", 0, 0);
+            ctx->JIT_CONTROL2 = (ctx->JIT_CONTROL2 & ~(JC2_CCR_SCAN_MASK << JC2B_CCR_SCAN_DEPTH))
+                               | (val << JC2B_CCR_SCAN_DEPTH);
+        }
+        if (dt_find_property(node, "chip-slowdown-distance")) { 
+            uint32_t val = dt_get_property_value_u32(node, "chip-slowdown-distance", 0, 0);
+            ctx->JIT_CONTROL2 = (ctx->JIT_CONTROL2 & ~(JC2_CHIP_SLOWDOWN_RATIO_MASK << JC2B_CHIP_SLOWDOWN_RATIO))
+                               | (val << JC2B_CHIP_SLOWDOWN_RATIO);
+        }
+    }
+}
+
+#ifdef PISTORM_ANY_MODEL
+/*
+    Bring the m68k to the state after a hardware reset and fetch the initial stack pointer and PC. The context has to
+    be saved before and loaded afterwards. Translated code is kept, but every unit will be verified before it runs.
+*/
+void M68K_ResetCPU(struct M68KState *ctx)
+{
+    /* Mask ARM interrupts, as the IPL in SR does */
+    __asm__ volatile("msr DAIFSet, #6");
+
+    cache_invalidate_all(ICACHE);
+    cache_invalidate_all(DCACHE);
+
+    /* Units from the ROM area are never verified, and the Kickstart may be a different one now */
+    M68K_ResetCache();
+    ctx->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(ctx->JIT_EPOCH);
+
+    M68K_SetDefaults(ctx);
+
+    ctx->VBR = 0;
+    ctx->CACR = 0;
+    ctx->TCR = 0;
+    ctx->ITT0 = 0;
+    ctx->ITT1 = 0;
+    ctx->DTT0 = 0;
+    ctx->DTT1 = 0;
+    ctx->MMUSR = 0;
+    ctx->SFC = 0;
+    ctx->DFC = 0;
+    ctx->FPCR = 0;
+    ctx->FPSR = 0;
+    ctx->FPIAR = 0;
+    /* The rounding mode is in the FPCR of the host, too */
+    __asm__ volatile("msr FPCR, xzr");
+    for (int fp=0; fp < 8; fp++) {
+        ctx->FP[fp].u64 = 0x7fffffffffffffffULL;
+    }
+
+    /* Page zero is not mapped until the Kickstart switches the overlay off, same as on cold start */
+    mmu_unmap(0, 4096);
+
+    uintptr_t addr = 0;
+    __asm__ volatile("":"+r"(addr));
+
+    ctx->SR = SR_S | SR_IPL;
+    ctx->ISP.u32 = BE32(*(volatile uint32_t *)addr);
+    ctx->A[7].u32 = ctx->ISP.u32;
+    ctx->PC = BE32(*(volatile uint32_t *)(addr + 4));
+
+    ctx->INT64 = 0;
+
+    kprintf("[JIT] m68k reset, ISP=%08x, PC=%08x\n", ctx->ISP.u32, ctx->PC);
+}
+#endif
+
 void M68K_StartEmu(void *addr, void *fdt)
 {
     //void (*arm_code)();
@@ -1916,8 +2063,6 @@ void M68K_StartEmu(void *addr, void *fdt)
     __m68k.JIT_CACHE_TOTAL = tlsf_get_total_size(jit_tlsf);
     __m68k.JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
     __m68k.JIT_UNIT_COUNT = 0;
-    __m68k.JIT_SOFTFLUSH_THRESH = EMU68_WEAK_CFLUSH_LIMIT;
-    __m68k.JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
 #else
     __m68k.D[0].u32 = BE32((uint32_t)pitch);
     __m68k.D[1].u32 = BE32((uint32_t)fb_width);
@@ -1933,15 +2078,11 @@ void M68K_StartEmu(void *addr, void *fdt)
     __m68k.JIT_CACHE_TOTAL = tlsf_get_total_size(jit_tlsf);
     __m68k.JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
     __m68k.JIT_UNIT_COUNT = 0;
-    __m68k.JIT_SOFTFLUSH_THRESH = EMU68_WEAK_CFLUSH_LIMIT;
-    __m68k.JIT_CONTROL |= (EMU68_MAX_LOOP_COUNT & JCCB_LOOP_COUNT_MASK) << JCCB_LOOP_COUNT;
     *(uint32_t *)(intptr_t)(BE32(__m68k.ISP.u32)) = 0;
 #endif
 
-    of_node_t *node = NULL;
-
-#ifdef PISTORM_ANY_MODEL    
-    node = dt_find_node("/emu68");
+#ifdef PISTORM_ANY_MODEL
+    of_node_t *node = dt_find_node("/emu68");
     if (node)
     {
         if (dt_find_property(node, "enable-c0-slowram")) {
@@ -1969,60 +2110,7 @@ void M68K_StartEmu(void *addr, void *fdt)
     }
 #endif
 
-    // Enable debug and disassemble if requested through overlay
-    if (dt_find_property(dt_find_node("/emu68/diag"), "enable-debug")) {
-        globals.debug = true;
-    }
-
-    if (dt_find_property(dt_find_node("/emu68/diag"), "enable-disassemble")) {
-        globals.disasm = true;
-    }
-
-    if (dt_find_property(dt_find_node("/emu68/diag"), "debug-not-implemented")) {
-        globals.debug_not_implemented = true;
-    }
-
-
-    /* Enable interpreter on start if requested through overlay */
-    node = dt_find_node("/emu68/defaults");
-    if (node)
-    {
-        if (dt_find_property(node, "enable-interpreter")) {
-            __m68k.JIT_CONTROL |= JCCF_INTERPRETER;
-        }
-        if (dt_find_property(node, "enable-soft-cache-flush")) {
-            __m68k.JIT_CONTROL |= JCCF_SOFT;
-        }
-        if (dt_find_property(node, "insn-count")) {
-            uint32_t val = dt_get_property_value_u32(node, "insn-count", 0, 0);
-            __m68k.JIT_CONTROL = (__m68k.JIT_CONTROL & ~(JCCB_INSN_DEPTH_MASK << JCCB_INSN_DEPTH))
-                               | (val << JCCB_INSN_DEPTH);
-        }
-        if (dt_find_property(node, "branch-inline-distance")) {
-            uint32_t val = dt_get_property_value_u32(node, "branch-inline-distance", 0, 0);
-            __m68k.JIT_CONTROL = (__m68k.JIT_CONTROL & ~(JCCB_INLINE_RANGE_MASK << JCCB_INLINE_RANGE))
-                               | (val << JCCB_INLINE_RANGE);
-        }
-        if (dt_find_property(node, "chip-slowdown")) {
-            __m68k.JIT_CONTROL2 |= JC2F_CHIP_SLOWDOWN;
-        }
-        if (dt_find_property(node, "dbf-slowdown")) {
-            __m68k.JIT_CONTROL2 |= JC2F_DBF_SLOWDOWN;
-        }
-        if (dt_find_property(node, "blitter-wait")) {
-            __m68k.JIT_CONTROL2 |= JC2F_BLITWAIT;
-        }
-        if (dt_find_property(node, "ccr-scan-depth")) {
-            uint32_t val = dt_get_property_value_u32(node, "ccr-scan-depth", 0, 0);
-            __m68k.JIT_CONTROL2 = (__m68k.JIT_CONTROL2 & ~(JC2_CCR_SCAN_MASK << JC2B_CCR_SCAN_DEPTH))
-                               | (val << JC2B_CCR_SCAN_DEPTH);
-        }
-        if (dt_find_property(node, "chip-slowdown-distance")) { 
-            uint32_t val = dt_get_property_value_u32(node, "chip-slowdown-distance", 0, 0);
-            __m68k.JIT_CONTROL2 = (__m68k.JIT_CONTROL2 & ~(JC2_CHIP_SLOWDOWN_RATIO_MASK << JC2B_CHIP_SLOWDOWN_RATIO))
-                               | (val << JC2B_CHIP_SLOWDOWN_RATIO);
-        }
-    }
+    M68K_SetDefaults(&__m68k);
 
     kprintf("[JIT]\n");
     M68K_PrintContext(&__m68k);

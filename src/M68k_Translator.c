@@ -1273,6 +1273,22 @@ void M68K_InitializeCache()
         NEWLIST(&ICache[i]);
 }
 
+/*
+    Throw all translation units away at once. Must not be called from translated code. The caller has to
+    start a new epoch and to invalidate the LRU cache of the execution loop.
+*/
+void M68K_ResetCache()
+{
+    tlsf_reset(jit_tlsf);
+    NEWLIST(&LRU);
+
+    for (int i=0; i < EMU68_HASHSIZE; i++)
+        NEWLIST(&ICache[i]);
+
+    __m68k_state->JIT_UNIT_COUNT = 0;
+    __m68k_state->JIT_CACHE_FREE = tlsf_get_free_size(jit_tlsf);
+}
+
 void M68K_DumpStats()
 {
     struct M68KTranslationUnit *unit = NULL;

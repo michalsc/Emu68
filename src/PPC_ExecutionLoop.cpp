@@ -458,6 +458,12 @@ extern "C" void PPC_PauseForReset(void)
     }
 }
 
+/* After PPC_PauseForReset(): nonzero if the PPC did not stop in time */
+extern "C" int PPC_IsRunning(void)
+{
+    return __atomic_load_n(&g_ppc_run_state, __ATOMIC_ACQUIRE) == PPC_RUNNING;
+}
+
 extern "C" void PPC_ResumeAfterReset(void)
 {
     /*
@@ -528,6 +534,9 @@ extern "C" void StartupPPC()
         for (int fp=0; fp < 32; fp++) {
             ppc.FPR_u64[fp] = 0x7fffffffffffffffULL;
         }
+
+        /* FPSCR is cleared, restore the default rounding mode of the host too */
+        __asm__ volatile("msr FPCR, xzr");
 
         ppc.MSR = MSR_IP | MSR_RI;
 
@@ -603,6 +612,12 @@ extern "C" void StartupPPC()
         for(auto &b: Emu68::PPC::ICache) {
             b.clear();
         }
+
+        /*
+            The m68k passes the base of powerpc.library to the PPC kernel through this area. Do not
+            leave there an old one which the PPC has not taken before the reset.
+        */
+        bzero(Emu68::PPC::ppc_tmp_stack, sizeof(Emu68::PPC::ppc_tmp_stack));
 
         /* Parked: PauseForReset may return now. The next round waits in PPC_EnterRunning() */
         __atomic_store_n(&g_ppc_run_state, PPC_PARKED, __ATOMIC_RELEASE);
