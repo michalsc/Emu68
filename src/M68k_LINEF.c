@@ -3994,8 +3994,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         uint8_t reg = 0xff;
         uint8_t dst = 0xff;
 
-        // Handle move to Dn
-        if ((opcode & 0x38) == 0)
+        // FPCR and FPSR can only use Dn in register direct mode
+        if ((opcode & 0x38) == 0 && (opcode2 & 0x1c00) != 0x0400)
         {
             uint8_t dst = RA_MapM68kRegisterForWrite(ctx, opcode & 7);
 
@@ -4013,10 +4013,10 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                     break;
             }
         }
-        // Handle move from An
-        else if ((opcode & 0x38) == 0x8)
+        // FPIAR can use either Dn or An
+        else if ((opcode & 0x30) == 0)
         {
-            uint8_t dst = RA_MapM68kRegisterForWrite(ctx, 8 + (opcode & 7));
+            uint8_t dst = RA_MapM68kRegisterForWrite(ctx, opcode & 0x0f);
 
             switch (opcode2 & 0x1c00)
             {
@@ -4101,8 +4101,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         uint8_t tmp = 0xff;
         uint8_t reg = 0xff;
 
-        // Handle move from Dn
-        if ((opcode & 0x38) == 0)
+        // FPCR and FPSR can only use Dn in register direct mode
+        if ((opcode & 0x38) == 0 && (opcode2 & 0x1c00) != 0x0400)
         {
             EMIT_LoadFromEffectiveAddress(ctx, 4, &src, opcode & 0x3f, &ext_count, 1, NULL);
             switch (opcode2 & 0x1c00)
@@ -4132,8 +4132,8 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                     break;
             }
         }
-        // Handle move from An
-        else if ((opcode & 0x38) == 0x8)
+        // FPIAR can use either Dn or An
+        else if ((opcode & 0x30) == 0)
         {
             EMIT_LoadFromEffectiveAddress(ctx, 4, &src, opcode & 0x3f, &ext_count, 1, NULL);
             switch (opcode2 & 0x1c00)
