@@ -163,7 +163,7 @@ bool evalCondFPU()
         else if constexpr (InstCC == F_CC_NGE)  { return nan || (n && !z); }
         else if constexpr (InstCC == F_CC_LT)   { return !nan && n && !z; }
         else if constexpr (InstCC == F_CC_NLT)  { return nan || z || !n; }
-        else if constexpr (InstCC == F_CC_LE)   { return !nan && (n || z); }
+        else if constexpr (InstCC == F_CC_LE)   { return z || (n && !nan); }
         else if constexpr (InstCC == F_CC_NLE)  { return nan || (!z && !n); }
         else if constexpr (InstCC == F_CC_GLE)  { return !nan; }
         else if constexpr (InstCC == F_CC_NGLE) { return nan; }
@@ -171,7 +171,7 @@ bool evalCondFPU()
         else if constexpr (InstCC == F_CC_ULT)  { return nan || (n && !z); }
         else if constexpr (InstCC == F_CC_OLT)  { return !nan && n && !z; }
         else if constexpr (InstCC == F_CC_UGE)  { return nan || z || !n; }
-        else if constexpr (InstCC == F_CC_OLE)  { return !nan && (n || z); }
+        else if constexpr (InstCC == F_CC_OLE)  { return z || (n && !nan); }
         else if constexpr (InstCC == F_CC_UGT)  { return nan || (!n && !z); }
     }
 }
@@ -206,7 +206,7 @@ bool evalCondFPU()
         else if (InstCC == F_CC_NGE)  { return nan || (n && !z); }
         else if (InstCC == F_CC_LT)   { return !nan && n && !z; }
         else if (InstCC == F_CC_NLT)  { return nan || z || !n; }
-        else if (InstCC == F_CC_LE)   { return !nan && (n || z); }
+        else if (InstCC == F_CC_LE)   { return z || (n && !nan); }
         else if (InstCC == F_CC_NLE)  { return nan || (!z && !n); }
         else if (InstCC == F_CC_GLE)  { return !nan; }
         else if (InstCC == F_CC_NGLE) { return nan; }
@@ -214,7 +214,7 @@ bool evalCondFPU()
         else if (InstCC == F_CC_ULT)  { return nan || (n && !z); }
         else if (InstCC == F_CC_OLT)  { return !nan && n && !z; }
         else if (InstCC == F_CC_UGE)  { return nan || z || !n; }
-        else if (InstCC == F_CC_OLE)  { return !nan && (n || z); }
+        else if (InstCC == F_CC_OLE)  { return z || (n && !nan); }
         else if (InstCC == F_CC_UGT)  { return nan || (!n && !z); }
     }
 
