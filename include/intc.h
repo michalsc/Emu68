@@ -31,6 +31,7 @@ void gic_local_init();
 void gic_local_disable();
 void gic_irq_eanble(unsigned int id);
 void gic_irq_disable(unsigned int id);
+void gic_irq_disable_all_spis();
 void gic_set_priority(unsigned int id, uint8_t prio);
 uint32_t gic_read_iar();
 void gic_write_eoir(uint32_t id);

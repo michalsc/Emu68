@@ -1096,6 +1096,254 @@ static void usleep(uint64_t delta)
     } while (t2 < t1);
 }
 
+#ifndef PISTORM_ANY_MODEL
+
+// Find the first node compatible with the given name, among the given one, its siblings and their children
+static of_node_t* findCompatible(of_node_t* node, const char* name)
+{
+    for (; node; node = node->on_next) {
+        if (dt_is_compatible(node, name)) {
+            return node;
+        }
+
+        of_node_t* child = findCompatible(node->on_children, name);
+        if (child) {
+            return child;
+        }
+    }
+
+    return NULL;
+}
+
+// Get the address of the registers of a device, as mapped by map_peripheral_ranges().
+// Returns 0 if the board does not have such a device
+static uintptr_t findRegisters(const char* compatible, of_node_t** node)
+{
+    static const char* const BUSES[] = { "/soc", "/scb" };
+    of_node_t* e = findCompatible(dt_find_node("/"), compatible);
+    of_property_t* reg = e ? dt_find_property(e, "reg") : NULL;
+
+    if (node) {
+        *node = e;
+    }
+
+    if (!reg) {
+        return 0;
+    }
+
+    const int addr_len = dt_get_property_value_u32(e->on_parent, "#address-cells", 1, FALSE);
+    const uint64_t addr = read_cells(reg->op_value, addr_len);
+
+    for (int i = 0; i < 2; i++) {
+        of_node_t* bus = dt_find_node(BUSES[i]);
+        of_property_t* p = bus ? dt_find_property(bus, "ranges") : NULL;
+
+        if (!p) {
+            continue;
+        }
+
+        const int addr_cpu_len = dt_get_property_value_u32(bus->on_parent, "#address-cells", 1, FALSE);
+        const int addr_bus_len = dt_get_property_value_u32(bus, "#address-cells", 1, TRUE);
+        const int size_bus_len = dt_get_property_value_u32(bus, "#size-cells", 1, TRUE);
+        const int entry_len = addr_bus_len + addr_cpu_len + size_bus_len;
+        const uint32_t* range = p->op_value;
+
+        for (int len = p->op_length; len > 0; len -= sizeof(uint32_t) * entry_len, range += entry_len) {
+            const uint64_t addr_bus = read_cells(range, addr_bus_len);
+            const uint64_t addr_virt = read_cells(range + addr_bus_len, addr_cpu_len);
+            const uint64_t size = read_cells(range + addr_bus_len + addr_cpu_len, size_bus_len);
+
+            // map_peripheral_ranges() leaves the identity mapping of /scb as it was
+            if (addr >= addr_bus && addr - addr_bus < size && addr_virt >= 0xf0000000 && addr_virt <= 0xffffffff
+                && addr_bus != addr_virt) {
+                return addr_virt + (addr - addr_bus);
+            }
+        }
+    }
+
+    return 0;
+}
+
+// Wait up to 20 ms for the masked bits of a register
+static void waitRegister(uintptr_t reg, uint32_t mask, uint32_t value, const char* what)
+{
+    for (int i = 0; i < 2000; i++) {
+        if ((rd32le(reg) & mask) == value) {
+            return;
+        }
+        usleep(10);
+    }
+
+    kprintf("[RESET] %s: timeout, %08x\n", what, rd32le(reg));
+}
+
+#define PCIE_RGR1_SW_INIT_1     0x9210
+#define PCIE_SW_INIT_PERST      1
+#define PCIE_SW_INIT_BRIDGE     2
+
+// The bridge and everything behind it (USB on Pi 4) go to reset; a driver takes both bits away again.
+// No other register is touched, they are not accessible while the bridge is in reset
+static void resetPcie()
+{
+    const uintptr_t base = findRegisters("brcm,bcm2711-pcie", NULL);
+
+    if (base) {
+        wr32le(base + PCIE_RGR1_SW_INIT_1, rd32le(base + PCIE_RGR1_SW_INIT_1) | PCIE_SW_INIT_PERST);
+        usleep(100);
+        wr32le(base + PCIE_RGR1_SW_INIT_1, rd32le(base + PCIE_RGR1_SW_INIT_1) | PCIE_SW_INIT_BRIDGE);
+        kprintf("[RESET] PCIe at %08x\n", (uint32_t)base);
+    }
+}
+
+#define GENET_SYS_RBUF_FLUSH_CTRL   0x0008
+#define GENET_SYS_RBUF_FLUSH        2
+#define GENET_INTRL2_0              0x0200
+#define GENET_INTRL2_1              0x0240
+#define GENET_INTRL2_CLEAR          0x08
+#define GENET_INTRL2_MASK_SET       0x10
+#define GENET_UMAC_CMD              0x0808
+#define GENET_UMAC_MAC0             0x080c
+#define GENET_UMAC_MAC1             0x0810
+#define GENET_RDMA_CTRL             0x3044
+#define GENET_RDMA_STATUS           0x3048
+#define GENET_TDMA_CTRL             0x5044
+#define GENET_TDMA_STATUS           0x5048
+#define GENET_DMA_EN                1
+#define GENET_DMA_DISABLED          1
+#define GENET_CMD_RX_EN             2
+#define GENET_CMD_SW_RESET          (1 << 13)
+#define GENET_CMD_LCL_LOOP_EN       (1 << 15)
+
+// Ethernet: receiver and both DMA rings stopped, interrupts masked, MAC reset
+static void resetGenet()
+{
+    const uintptr_t base = findRegisters("brcm,bcm2711-genet-v5", NULL);
+
+    if (!base) {
+        return;
+    }
+
+    // The firmware has put the address of the board there, the reset would lose it
+    const uint32_t mac0 = rd32le(base + GENET_UMAC_MAC0);
+    const uint32_t mac1 = rd32le(base + GENET_UMAC_MAC1);
+
+    wr32le(base + GENET_UMAC_CMD, rd32le(base + GENET_UMAC_CMD) & ~GENET_CMD_RX_EN);
+
+    if (rd32le(base + GENET_TDMA_CTRL) & GENET_DMA_EN) {
+        wr32le(base + GENET_TDMA_CTRL, rd32le(base + GENET_TDMA_CTRL) & ~GENET_DMA_EN);
+        waitRegister(base + GENET_TDMA_STATUS, GENET_DMA_DISABLED, GENET_DMA_DISABLED, "GENET TX DMA");
+    }
+
+    if (rd32le(base + GENET_RDMA_CTRL) & GENET_DMA_EN) {
+        wr32le(base + GENET_RDMA_CTRL, rd32le(base + GENET_RDMA_CTRL) & ~GENET_DMA_EN);
+        waitRegister(base + GENET_RDMA_STATUS, GENET_DMA_DISABLED, GENET_DMA_DISABLED, "GENET RX DMA");
+    }
+
+    wr32le(base + GENET_INTRL2_0 + GENET_INTRL2_MASK_SET, 0xffffffff);
+    wr32le(base + GENET_INTRL2_0 + GENET_INTRL2_CLEAR, 0xffffffff);
+    wr32le(base + GENET_INTRL2_1 + GENET_INTRL2_MASK_SET, 0xffffffff);
+    wr32le(base + GENET_INTRL2_1 + GENET_INTRL2_CLEAR, 0xffffffff);
+
+    wr32le(base + GENET_SYS_RBUF_FLUSH_CTRL, rd32le(base + GENET_SYS_RBUF_FLUSH_CTRL) | GENET_SYS_RBUF_FLUSH);
+    usleep(10);
+    wr32le(base + GENET_SYS_RBUF_FLUSH_CTRL, 0);
+    usleep(10);
+    wr32le(base + GENET_UMAC_CMD, GENET_CMD_SW_RESET | GENET_CMD_LCL_LOOP_EN);
+    usleep(2);
+    wr32le(base + GENET_UMAC_CMD, 0);
+
+    wr32le(base + GENET_UMAC_MAC0, mac0);
+    wr32le(base + GENET_UMAC_MAC1, mac1);
+    kprintf("[RESET] GENET at %08x\n", (uint32_t)base);
+}
+
+#define SDHCI_CONTROL1          0x2c
+#define SDHCI_CONTROL1_SRST_HC  (1 << 24)
+
+// SD card: software reset of the whole host controller
+static void resetEmmc2()
+{
+    const uintptr_t base = findRegisters("brcm,bcm2711-emmc2", NULL);
+
+    if (base) {
+        wr32le(base + SDHCI_CONTROL1, rd32le(base + SDHCI_CONTROL1) | SDHCI_CONTROL1_SRST_HC);
+        waitRegister(base + SDHCI_CONTROL1, SDHCI_CONTROL1_SRST_HC, 0, "eMMC2");
+        kprintf("[RESET] eMMC2 at %08x\n", (uint32_t)base);
+    }
+}
+
+#define DMA_CHANNEL_SIZE        0x100
+#define DMA_CHANNELS            11
+#define DMA4_CHANNELS           4
+#define DMA_CS                  0x00
+#define DMA_CS_ACTIVE           1
+#define DMA_CS_WAITING_WRITES   (1 << 6)
+#define DMA_CS_RESET            0x80000000
+#define DMA4_CS_HALT            0x80000000
+
+// DMA: only the channels that the firmware leaves to the ARM side
+static void resetDma()
+{
+    of_node_t* node;
+    uintptr_t base = findRegisters("brcm,bcm2835-dma", &node);
+
+    if (base) {
+        const uint32_t mask = dt_get_property_value_u32(node, "brcm,dma-channel-mask", 0, FALSE);
+
+        for (int channel = 0; channel < DMA_CHANNELS; channel++) {
+            const uintptr_t cs = base + DMA_CHANNEL_SIZE * channel + DMA_CS;
+
+            if (!(mask & (1 << channel))) {
+                continue;
+            }
+
+            if (rd32le(cs) & DMA_CS_ACTIVE) {
+                kprintf("[RESET] DMA channel %d was active\n", channel);
+                wr32le(cs, rd32le(cs) & ~DMA_CS_ACTIVE);
+                waitRegister(cs, DMA_CS_WAITING_WRITES, 0, "DMA");
+            }
+
+            wr32le(cs, DMA_CS_RESET);
+        }
+
+        kprintf("[RESET] DMA at %08x, channels %04x\n", (uint32_t)base, mask);
+    }
+
+    // The registers of this node start with channel 11, its mask with channel 0
+    base = findRegisters("brcm,bcm2711-dma", &node);
+
+    if (base) {
+        const uint32_t mask = dt_get_property_value_u32(node, "brcm,dma-channel-mask", 0, FALSE);
+
+        for (int channel = DMA_CHANNELS; channel < DMA_CHANNELS + DMA4_CHANNELS; channel++) {
+            const uintptr_t cs = base + DMA_CHANNEL_SIZE * (channel - DMA_CHANNELS) + DMA_CS;
+
+            if ((mask & (1 << channel)) && (rd32le(cs) & DMA_CS_ACTIVE)) {
+                kprintf("[RESET] DMA4 channel %d was active\n", channel);
+                wr32le(cs, DMA4_CS_HALT);
+                waitRegister(cs, DMA4_CS_HALT | DMA_CS_ACTIVE, 0, "DMA4");
+            }
+        }
+
+        kprintf("[RESET] DMA4 at %08x, channels %04x\n", (uint32_t)base, mask);
+    }
+}
+
+// The m68k RESET instruction without PiStorm: whatever could still write to RAM or raise an interrupt is stopped,
+// for the system that starts next. The display goes back to the frame buffer, as on the PiStorm target
+void platform_reset_peripherals()
+{
+    resetPcie();
+    resetGenet();
+    resetDma();
+    resetEmmc2();
+
+    struct Size sz = get_display_size();
+    init_display(sz, NULL, NULL);
+}
+
+#endif
+
 void setup_csiclk()
 {
     *(volatile uint32_t *)(ARM_CM_CAM1CTL) = LE32(ARM_CM_PASSWD | (1 << 5));
