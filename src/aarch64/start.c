@@ -1612,6 +1612,11 @@ void boot(void *dtree)
 
 #else
 
+    /* Everything is mapped now, complete the device tree for the m68k */
+    guestTreeSetMemory();
+    platform_mark_devices();
+    guestTreeMarkComplete();
+
     if (rom_copy != 0)
     {
         kprintf("[BOOT] %dk ROM copy requested\n", rom_copy);
