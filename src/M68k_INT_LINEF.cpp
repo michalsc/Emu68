@@ -208,17 +208,6 @@ bool ILLEGAL_LINE_F(uint32_t opcode, uint32_t)
     } u;
     packed_t p;
     uint32_t addr = 0;
-    uint8_t size = 0;
-
-    switch (format) {
-        case 0: size = 4; break;    /* int */
-        case 1: size = 4; break;    /* single */
-        case 2: size = 12; break;   /* extended */
-        case 3: size = 12; break;   /* packed */
-        case 4: size = 2; break;    /* short */
-        case 5: size = 8; break;    /* double */
-        case 6: size = 1; break;    /* char */
-    }
 
     /* Load from Dn allowed only if type is char, short, int or single */
     if (mode == 0 && (format == 0 || format == 1 || format == 4 || format == 6)) {
@@ -238,6 +227,9 @@ bool ILLEGAL_LINE_F(uint32_t opcode, uint32_t)
     if (mode < 2) {
         return false;
     }
+
+    /* Dynamic packed format is only valid for stores. */
+    const uint8_t size = format < SIZE_Pdyn ? FPUDataSize[format] : 0;
 
     switch (size)
     {
