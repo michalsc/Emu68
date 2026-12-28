@@ -114,6 +114,18 @@ void gic_irq_disable(unsigned int id)
     wr32le(gic_base + GICD_ICENABLER(reg), bit);
 }
 
+// Disable all shared peripheral interrupts and forget those pending or active. SGIs and PPIs are private to a core
+void gic_irq_disable_all_spis()
+{
+    const uint32_t regs = (rd32le(gic_base + GICD_TYPER) & 31) + 1;
+
+    for (uint32_t reg = 1; reg < regs; reg++) {
+        wr32le(gic_base + GICD_ICENABLER(reg), 0xffffffff);
+        wr32le(gic_base + GICD_ICPENDR(reg), 0xffffffff);
+        wr32le(gic_base + GICD_ICACTIVER(reg), 0xffffffff);
+    }
+}
+
 void gic_set_priority(unsigned int id, uint8_t prio)
 {
     uintptr_t reg = id / 4;

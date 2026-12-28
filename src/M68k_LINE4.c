@@ -13,6 +13,7 @@
 #include "cache.h"
 #include "tlsf.h"
 #include "globals.h"
+#include "intc.h"
 
 extern uint32_t insn_count;
 
@@ -1604,8 +1605,6 @@ static uint32_t EMIT_RESET(struct TranslatorContext *ctx, uint16_t opcode)
 
     *tmp = b_cc(A64_CC_AL, ctx->tc_CodePtr - tmp);
 
-#ifdef PISTORM_ANY_MODEL
-
     void do_reset();
 
     union {
@@ -1636,8 +1635,6 @@ static uint32_t EMIT_RESET(struct TranslatorContext *ctx, uint16_t opcode)
         ldp64_postindex(31, 0, 1, 256),
         mov_immed_u16(12, 0, 0)
     );
-
-#endif
 
     *tmp2 = b_cc(A64_CC_AL, ctx->tc_CodePtr - tmp2);
 
@@ -3450,4 +3447,32 @@ void do_reset()
 
     ps_send_reset();
 }
+#else
+// Without PiStorm there is no reset line to pulse: the peripherals of the board are brought to a known state
+// instead, and the PowerPC restarts as on the PiStorm targets. RAM is left alone
+void do_reset()
+{
+    extern struct M68KState* __m68k_state;
+    void PPC_PauseForReset(void);
+    void PPC_ResumeAfterReset(void);
+
+    kprintf("[JIT] RESET instruction\n");
+
+    PPC_PauseForReset();
+
+    if (gic_available()) {
+        gic_irq_disable_all_spis();
+    }
+
+    platform_reset_peripherals();
+
+    // An interrupt taken before the lines above belongs to the system that has gone
+    __m68k_state->INTF.ARM = 0;
+    __m68k_state->INTF.ARM_err = 0;
+
+    PPC_ResumeAfterReset();
+}
+
+// Targets without peripherals to reset
+void __attribute__((weak)) platform_reset_peripherals() {}
 #endif

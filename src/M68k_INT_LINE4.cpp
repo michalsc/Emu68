@@ -253,9 +253,7 @@ void RESET(uint32_t)
 {
     if (SR & SR_S) {
         advancePC(2);
-#ifdef PISTORM_ANY_MODEL
         safeCall([]() { do_reset(); });
-#endif
     } else {
         raiseException(VECTOR_PRIVILEGE_VIOLATION, ExceptionFrameFormat::FORMAT_0, 0, 0);
     }
