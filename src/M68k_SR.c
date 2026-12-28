@@ -979,7 +979,14 @@ uint8_t M68K_GetSRMask(uint16_t *insn_stream)
                     lo16 = cache_read_16(ICACHE, (uint32_t)(uintptr_t)&insn_stream[2]);
                     insn_stream = (uint16_t*)(uintptr_t)(lo16 | (hi16 << 16));
                 } else {
-                    insn_stream = (uint16_t*)(uintptr_t)((uint32_t)cache_read_16(ICACHE, (uint32_t)(uintptr_t)&insn_stream[1]));
+                    int16_t target = cache_read_16(ICACHE, (uint32_t)(uintptr_t)&insn_stream[1]);
+
+                    /* Absolute words are sign-extended. Avoid probing the top 32 KiB. */
+                    if (target < 0) {
+                        break;
+                    }
+
+                    insn_stream = (uint16_t*)(uintptr_t)target;
                 }
 
                 D(kprintf("[JIT]   %02d: Absolute jump to %08x\n", scan_depth, insn_stream));
