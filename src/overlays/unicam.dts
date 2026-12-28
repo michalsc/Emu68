@@ -33,6 +33,22 @@
         };
     };
 
+    // The camera port and the I2C controller of its connector, both disabled in the firmware's tree. A Pi 5 has neither
+    // of them, so this overlay does not apply there
+    fragment@1 {
+        target-path = "/soc/csi@7e801000";
+        __overlay__ {
+            status = "okay";
+        };
+    };
+
+    fragment@2 {
+        target-path = "/soc/i2c@7e205000";
+        __overlay__ {
+            status = "okay";
+        };
+    };
+
     __overrides__ {
         full_width = <&unicam>,"full-size;0";
         full_height = <&unicam>,"full-size;2";
