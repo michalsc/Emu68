@@ -799,18 +799,15 @@ volatile int ignore_reset = 0;
 
 extern void PPC_PauseForReset(void);
 extern void PPC_ResumeAfterReset(void);
+extern int PPC_IsRunning(void);
 
-void ps_pulse_reset()
+static void pulse_reset_line()
 {
-    PPC_PauseForReset();
-
     /* Wait until RESET line is free */
     while ((LE32(*(gpio + 13)) & (1 << PIN_RESET)) == 0) {
         asm volatile("yield");
     }
     
-    ignore_reset = 1;
-
     ps_write_status_reg(0);
     usleep(30000);
     ps_write_status_reg(STATUS_BIT_RESET);
@@ -820,17 +817,34 @@ void ps_pulse_reset()
     board_idx = 0;
 
     usleep(10000);
-    ignore_reset = 0;
+}
 
+void ps_pulse_reset()
+{
+    ignore_reset = 1;
+
+    PPC_PauseForReset();
+    pulse_reset_line();
     PPC_ResumeAfterReset();
+
+    ignore_reset = 0;
 }
 
 void ps_send_reset()
 {
+    ignore_reset = 1;
+
+    PPC_PauseForReset();
+
     if(gic_available())
         gic_local_disable();
 
-    ps_pulse_reset();
+    reset_hardware();
+    pulse_reset_line();
+
+    PPC_ResumeAfterReset();
+
+    ignore_reset = 0;
 }
 
 unsigned int ps_get_ipl_zero()
@@ -849,6 +863,125 @@ unsigned int ps_get_ipl_zero()
 
 volatile int housekeeper_enabled = 0;
 extern struct M68KState *__m68k_state;
+
+static void pi_reset()
+{
+    unsigned int r;
+    // trigger a restart by instructing the GPU to boot from partition 0
+    r = LE32(*PM_RSTS); r &= ~0xfffffaaa;
+    *PM_RSTS = LE32(PM_WDOG_MAGIC | r);   // boot from partition 0
+    *PM_WDOG = LE32(PM_WDOG_MAGIC | 10);
+    *PM_RSTC = LE32(PM_WDOG_MAGIC | PM_RSTC_FULLRST);
+
+    while(1);
+}
+
+static uint64_t get_microseconds()
+{
+    uint32_t hi, lo;
+
+    do {
+        hi = LE32(*(volatile uint32_t*)0xf2003008);
+        lo = LE32(*(volatile uint32_t*)0xf2003004);
+    } while (hi != LE32(*(volatile uint32_t*)0xf2003008));
+
+    return ((uint64_t)hi << 32) | lo;
+}
+
+/* Wait until the reset line was released for 50 ms, but not longer than 5 s */
+static void wait_reset_released()
+{
+    const uint64_t start = get_microseconds();
+    uint64_t released = start;
+    uint64_t now;
+
+    do {
+        now = get_microseconds();
+        if ((LE32(*(gpio + 13)) & (1 << PIN_RESET)) == 0)
+            released = now;
+    } while (now - released < 50000 && now - start < 5000000);
+}
+
+#if PISTORM_WRITE_BUFFER
+extern volatile uint32_t wr_head;
+extern volatile uint32_t wr_tail;
+extern volatile unsigned char bus_lock;
+
+/* Wait up to 100 ms until all buffered writes are done. Returns zero if they are not */
+static int drain_write_buffer()
+{
+    const uint64_t start = get_microseconds();
+
+    while (wr_tail != wr_head || __atomic_load_n(&bus_lock, __ATOMIC_ACQUIRE)) {
+        if (get_microseconds() - start > 100000)
+            return 0;
+        asm volatile("yield");
+    }
+
+    return 1;
+}
+#endif
+
+/*
+    Reset caused by the Amiga, called from the main loop once the housekeeper has seen it. Resets everything but the
+    ARM side: PPC, peripherals, CPLD state machine, Amiga and finally the m68k.
+*/
+void ps_handle_kbreset(struct M68KState *ctx)
+{
+    extern void M68K_ResetCPU(struct M68KState *ctx);
+
+    /* Tells the housekeeper that the request was accepted */
+    ignore_reset = 1;
+    housekeeper_enabled = 0;
+    ctx->INTF.RESET = 0;
+
+    kprintf("[PS] Amiga reset, restarting m68k and PPC\n");
+
+    PPC_PauseForReset();
+
+    /* PPC stuck, most likely in a bus access. Its core cannot be stopped */
+    if (PPC_IsRunning())
+        pi_reset();
+
+#if PISTORM_WRITE_BUFFER
+    if (!drain_write_buffer())
+        pi_reset();
+#endif
+
+    if (gic_available())
+        gic_local_disable();
+
+    reset_hardware();
+    ps_reset_state_machine();
+    pulse_reset_line();
+    wait_reset_released();
+
+    M68K_ResetCPU(ctx);
+
+    PPC_ResumeAfterReset();
+
+    ignore_reset = 0;
+    housekeeper_enabled = 1;
+}
+
+/* Ask the m68k core for a reset. If it does not react it is stuck, then the only way out is a reset of the RasPi */
+static void request_reset()
+{
+    const uint64_t start = get_microseconds();
+
+    __m68k_state->INTF.RESET = 1;
+    asm volatile("dsb sy; sev" ::: "memory");
+
+    while (ignore_reset == 0)
+    {
+        if (get_microseconds() - start > 1000000)
+        {
+            kprintf("[HKEEP] m68k does not react, resetting RasPi now...\n");
+            pi_reset();
+        }
+        asm volatile("wfe");
+    }
+}
 
 void ps_housekeeper() 
 {
@@ -895,16 +1028,12 @@ void ps_housekeeper()
                 asm volatile("sev":::"memory");
 
             if ((pin & (1 << PIN_RESET)) == 0 && ignore_reset == 0) {
-                kprintf("[HKEEP] Houskeeper will reset RasPi now...\n");
-
-                unsigned int r;
-                // trigger a restart by instructing the GPU to boot from partition 0
-                r = LE32(*PM_RSTS); r &= ~0xfffffaaa;
-                *PM_RSTS = LE32(PM_WDOG_MAGIC | r);   // boot from partition 0
-                *PM_WDOG = LE32(PM_WDOG_MAGIC | 10);
-                *PM_RSTC = LE32(PM_WDOG_MAGIC | PM_RSTC_FULLRST);
-
-                while(1);
+                if (globals.soft_reset) {
+                    request_reset();
+                } else {
+                    kprintf("[HKEEP] Houskeeper will reset RasPi now...\n");
+                    pi_reset();
+                }
             }
 
             /*

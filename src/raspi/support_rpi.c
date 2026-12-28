@@ -87,6 +87,15 @@ void putByte(void *io_base, char chr)
     }
 }
 
+/* Wait until the asynchronous logger has sent everything and does not touch the GPIOs anymore */
+void flush_async_log()
+{
+    if (redirect) {
+        while (q_tail != q_head)
+            __asm__ volatile("yield");
+    }
+}
+
 void serial_writer()
 {
     redirect = 1;
@@ -377,6 +386,26 @@ struct Size get_display_size()
     sz.height = LE32(FBReq[6]);
 
     return sz;
+}
+
+/* Returns nonzero if the device exists and is powered */
+uint32_t get_power_state(uint32_t device_id)
+{
+    FBReq[0] = LE32(4*8);       // Length
+    FBReq[1] = 0;               // Request
+    FBReq[2] = LE32(0x00020001);// GetPowerState
+    FBReq[3] = LE32(8);
+    FBReq[4] = 0;
+    FBReq[5] = LE32(device_id);
+    FBReq[6] = 0;
+    FBReq[7] = 0;
+
+    arm_flush_cache((intptr_t)FBReq, 32);
+    mbox_send(8, mmu_virt2phys((intptr_t)FBReq));
+    mbox_recv(8);
+
+    /* Bit 0: powered, bit 1: device does not exist */
+    return (LE32(FBReq[6]) & 3) == 1;
 }
 
 uint32_t enable_unicam_domain()

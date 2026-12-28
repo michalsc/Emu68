@@ -1096,13 +1096,19 @@ static void usleep(uint64_t delta)
     } while (t2 < t1);
 }
 
-#ifndef PISTORM_ANY_MODEL
+// Devices without a status are enabled
+static bool isEnabled(of_node_t* node)
+{
+    of_property_t* p = dt_find_property(node, "status");
 
-// Find the first node compatible with the given name, among the given one, its siblings and their children
+    return !p || !p->op_value || !strcmp(p->op_value, "okay") || !strcmp(p->op_value, "ok");
+}
+
+// Find the first enabled node compatible with the given name, among the given one, its siblings and their children
 static of_node_t* findCompatible(of_node_t* node, const char* name)
 {
     for (; node; node = node->on_next) {
-        if (dt_is_compatible(node, name)) {
+        if (dt_is_compatible(node, name) && isEnabled(node)) {
             return node;
         }
 
@@ -1260,20 +1266,97 @@ static void resetGenet()
 #define SDHCI_CONTROL1          0x2c
 #define SDHCI_CONTROL1_SRST_HC  (1 << 24)
 
-// SD card: software reset of the whole host controller
-static void resetEmmc2()
+// SD card on Pi 4 (eMMC2), WiFi on all boards (SDHCI): software reset of the whole host controller
+static void resetSdhci(const char* compatible, const char* name)
 {
-    const uintptr_t base = findRegisters("brcm,bcm2711-emmc2", NULL);
+    const uintptr_t base = findRegisters(compatible, NULL);
 
     if (base) {
         wr32le(base + SDHCI_CONTROL1, rd32le(base + SDHCI_CONTROL1) | SDHCI_CONTROL1_SRST_HC);
-        waitRegister(base + SDHCI_CONTROL1, SDHCI_CONTROL1_SRST_HC, 0, "eMMC2");
-        kprintf("[RESET] eMMC2 at %08x\n", (uint32_t)base);
+        waitRegister(base + SDHCI_CONTROL1, SDHCI_CONTROL1_SRST_HC, 0, name);
+        kprintf("[RESET] %s at %08x\n", name, (uint32_t)base);
+    }
+}
+
+#define SDHOST_SDCMD            0x00
+#define SDHOST_SDARG            0x04
+#define SDHOST_SDTOUT           0x08
+#define SDHOST_SDCDIV           0x0c
+#define SDHOST_SDHSTS           0x20
+#define SDHOST_SDVDD            0x30
+#define SDHOST_SDHCFG           0x38
+#define SDHOST_SDHBCT           0x3c
+#define SDHOST_SDHBLC           0x50
+#define SDHOST_SDTOUT_DEFAULT   0x00f00000
+#define SDHOST_SDCDIV_SLOWEST   0x7ff
+#define SDHOST_SDHSTS_CLEAR     0x7f8
+
+// SD card on Pi 3: there is no reset bit. The registers get their defaults while the controller is switched off
+static void resetSdhost()
+{
+    const uintptr_t base = findRegisters("brcm,bcm2835-sdhost", NULL);
+
+    if (base) {
+        wr32le(base + SDHOST_SDVDD, 0);
+        wr32le(base + SDHOST_SDCMD, 0);
+        wr32le(base + SDHOST_SDARG, 0);
+        wr32le(base + SDHOST_SDTOUT, SDHOST_SDTOUT_DEFAULT);
+        wr32le(base + SDHOST_SDCDIV, SDHOST_SDCDIV_SLOWEST);
+        wr32le(base + SDHOST_SDHSTS, SDHOST_SDHSTS_CLEAR);
+        wr32le(base + SDHOST_SDHCFG, 0);
+        wr32le(base + SDHOST_SDHBCT, 0);
+        wr32le(base + SDHOST_SDHBLC, 0);
+        usleep(20000);
+        wr32le(base + SDHOST_SDVDD, 1);
+        usleep(20000);
+        kprintf("[RESET] SDHOST at %08x\n", (uint32_t)base);
+    }
+}
+
+#define ARMCTRL_FIQ_CONTROL     0x0c
+#define ARMCTRL_DISABLE_IRQS_1  0x1c
+#define ARMCTRL_DISABLE_IRQS_2  0x20
+#define ARMCTRL_DISABLE_BASIC   0x24
+
+// Interrupt controller of Pi 3, which has no GIC: all sources disabled
+static void resetArmctrl()
+{
+    const uintptr_t base = findRegisters("brcm,bcm2836-armctrl-ic", NULL);
+
+    if (base) {
+        wr32le(base + ARMCTRL_FIQ_CONTROL, 0);
+        wr32le(base + ARMCTRL_DISABLE_IRQS_1, 0xffffffff);
+        wr32le(base + ARMCTRL_DISABLE_IRQS_2, 0xffffffff);
+        wr32le(base + ARMCTRL_DISABLE_BASIC, 0xffffffff);
+        kprintf("[RESET] Interrupt controller at %08x\n", (uint32_t)base);
+    }
+}
+
+#define POWER_DEVICE_USB        3
+#define DWC2_GAHBCFG            0x008
+#define DWC2_GRSTCTL            0x010
+#define DWC2_GINTMSK            0x018
+#define DWC2_GRSTCTL_CSFTRST    1
+#define DWC2_GRSTCTL_AHBIDLE    0x80000000
+
+// USB of Pi 3, with Ethernet behind it on some boards: interrupts and DMA off, then core reset.
+// The registers are accessible only if somebody has switched the USB power domain on
+static void resetDwc2()
+{
+    const uintptr_t base = findRegisters("brcm,bcm2708-usb", NULL);
+
+    if (base && get_power_state(POWER_DEVICE_USB)) {
+        wr32le(base + DWC2_GINTMSK, 0);
+        wr32le(base + DWC2_GAHBCFG, 0);
+        waitRegister(base + DWC2_GRSTCTL, DWC2_GRSTCTL_AHBIDLE, DWC2_GRSTCTL_AHBIDLE, "USB idle");
+        wr32le(base + DWC2_GRSTCTL, DWC2_GRSTCTL_CSFTRST);
+        waitRegister(base + DWC2_GRSTCTL, DWC2_GRSTCTL_CSFTRST, 0, "USB reset");
+        kprintf("[RESET] USB at %08x\n", (uint32_t)base);
     }
 }
 
 #define DMA_CHANNEL_SIZE        0x100
-#define DMA_CHANNELS            11
+#define DMA_CHANNELS            11      // on Pi 4, Pi 3 has more of them
 #define DMA4_CHANNELS           4
 #define DMA_CS                  0x00
 #define DMA_CS_ACTIVE           1
@@ -1289,8 +1372,11 @@ static void resetDma()
 
     if (base) {
         const uint32_t mask = dt_get_property_value_u32(node, "brcm,dma-channel-mask", 0, FALSE);
+        const int addr_len = dt_get_property_value_u32(node->on_parent, "#address-cells", 1, FALSE);
+        const uint32_t* reg = dt_find_property(node, "reg")->op_value;
+        const int channels = BE32(reg[addr_len]) / DMA_CHANNEL_SIZE;
 
-        for (int channel = 0; channel < DMA_CHANNELS; channel++) {
+        for (int channel = 0; channel < channels; channel++) {
             const uintptr_t cs = base + DMA_CHANNEL_SIZE * channel + DMA_CS;
 
             if (!(mask & (1 << channel))) {
@@ -1329,20 +1415,23 @@ static void resetDma()
     }
 }
 
-// The m68k RESET instruction without PiStorm: whatever could still write to RAM or raise an interrupt is stopped,
-// for the system that starts next. The display goes back to the frame buffer, as on the PiStorm target
+// The m68k RESET instruction: whatever could still write to RAM or raise an interrupt is stopped, for the system
+// that starts next. Devices are left in their default state, the drivers set them up. The display goes back to the
+// frame buffer
 void platform_reset_peripherals()
 {
+    resetArmctrl();
     resetPcie();
     resetGenet();
+    resetDwc2();
     resetDma();
-    resetEmmc2();
+    resetSdhci("brcm,bcm2711-emmc2", "eMMC2");
+    resetSdhci("brcm,bcm2835-sdhci", "SDHCI");
+    resetSdhost();
 
     struct Size sz = get_display_size();
     init_display(sz, NULL, NULL);
 }
-
-#endif
 
 void setup_csiclk()
 {
