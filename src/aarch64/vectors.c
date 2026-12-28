@@ -363,6 +363,43 @@ enum
     INTREQR = 0xDFF01E,
 };
 
+/* Get the 16-bit word at given byte offset of a (big endian) write of 2 to 16 bytes */
+static inline uint16_t get_written_word(uint64_t value, uint64_t value2, int size, int offset)
+{
+    if (size == 16) {
+        __uint128_t v = ((__uint128_t)value << 64) | value2;
+        return v >> (8 * (14 - offset));
+    }
+
+    return value >> (8 * (size - 2 - offset));
+}
+
+static inline void shadow_write_INTENA(uint16_t value)
+{
+    if (value & 0x8000)
+        INT_shadow.INTENA |= value & 0x7fff;
+    else
+        INT_shadow.INTENA &= ~(value & 0x7fff);
+
+    /* ARM interrupt is waiting? Report or withdraw it, depending on INTEN and EXTER */
+    if (INT_shadow.ARMPending)
+        __m68k_state->INTF.ARM = (INT_shadow.INTENA & 0x6000) == 0x6000 ? 1 : 0;
+}
+
+static inline void shadow_write_INTREQ(uint16_t value)
+{
+    if (value & 0x8000)
+        INT_shadow.INTREQ |= value & 0x3fff;
+    else
+        INT_shadow.INTREQ &= ~(value & 0x3fff);
+
+    /* Clearing EXTER acknowledges the ARM interrupt */
+    if ((value & 0xa000) == 0x2000) {
+        __m68k_state->INTF.ARM = 0;
+        INT_shadow.ARMPending = 0;
+    }
+}
+
 static int SYSWriteValToAddr_unlocked(uint64_t value, uint64_t value2, int size, uint64_t far)
 {
     D(kprintf("[JIT:SYS] SYSWriteValToAddr(0x%x, %d, %p)\n", value, size, far));
@@ -386,33 +423,29 @@ static int SYSWriteValToAddr_unlocked(uint64_t value, uint64_t value2, int size,
         }
     }
 
-    if (far == INTENA) {
-        if (value & 0x8000) {
-            INT_shadow.INTENA |= value & 0x7fff;
-        }
-        else {
-            INT_shadow.INTENA &= ~(value & 0x7fff);
-        }
-        if (INT_shadow.ARMPending) {
-            struct M68KState *ctx;
-            __asm__ volatile("mov %0, "CTX_POINTER_ASM"\n":"=r"(ctx));
-            ctx->INTF.ARM = (INT_shadow.INTENA & 0x6000) == 0x6000 ? 0x01 : 0;
-        }
-    }
+    /*
+        INTENA (0xDFF09A) and INTREQ (0xDFF09C) are word registers on a 16-bit bus. A wider
+        write reaches them as separate word cycles, lowest address first. Byte writes are
+        undefined on the custom chips and do not update the shadows.
 
-    if (far == INTREQ) {
-        if (value & 0x8000) {
-            INT_shadow.INTREQ |= value & 0x3fff;
+        NOTE: Added 2026-12-28. Before that, only writes starting exactly at INTENA or INTREQ
+        were handled and their size was ignored. If interrupts get lost or stuck and the
+        message below is in the log, suspect this code first and consider reverting it.
+    */
+    if (size >= 2 && far < INTREQ + 2 && far + size > INTENA) {
+        /* Report only first few, the code doing it may run e.g. on every frame */
+        static uint8_t wide_write_reports = 16;
+
+        if (size > 2 && wide_write_reports != 0) {
+            wide_write_reports--;
+            kprintf("[JIT:SYS] INTENA/INTREQ written with size %d at %08x, INTENA shadow %04x\n",
+                size, (uint32_t)far, INT_shadow.INTENA);
         }
-        else {
-            INT_shadow.INTREQ &= ~(value & 0x3fff);
-        }
-        if ((value & 0xa000) == 0x2000) {
-            struct M68KState *ctx;
-            __asm__ volatile("mov %0, "CTX_POINTER_ASM"\n":"=r"(ctx));
-            ctx->INTF.ARM = 0;
-            INT_shadow.ARMPending = 0;
-        }
+
+        if (far <= INTENA && far + size >= INTENA + 2)
+            shadow_write_INTENA(get_written_word(value, value2, size, INTENA - far));
+        if (far <= INTREQ && far + size >= INTREQ + 2)
+            shadow_write_INTREQ(get_written_word(value, value2, size, INTREQ - far));
     }
 
     if (far == globals.debug_port_addr && size == 1) {
