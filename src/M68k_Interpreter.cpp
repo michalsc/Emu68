@@ -888,8 +888,8 @@ void handleChangedSR(uint32_t sr, uint32_t changed)
 
     /* Check if IPL was altered */
     if (changed & SR_IPL) {
-        /* IPL higher than 6? Disable ARM interrupts, otherwise enable them */
-        if ((sr & SR_IPL) > 0x0600) {
+        /* ARM interrupts are level 6. Enable them if IPL is less than 6, otherwise mask them */
+        if ((sr & SR_IPL) > 0x0500) {
             asm volatile("msr DAIFSet, 7":::"memory");
         } else {
             asm volatile("msr DAIFClr, 7":::"memory");
