@@ -15,6 +15,7 @@
 #include "address_space.h"
 #include "devicetree.h"
 #include "globals.h"
+#include "guest_tree.h"
 #include "libdeflate.h"
 #include "mmu.h"
 #include "support.h"
@@ -122,48 +123,18 @@ void bcm2712_load_efinix_firmware(void *firmware_file, size_t firmware_size)
 
 void bcm2712_map_mmio_and_dt(void)
 {
-    /* Reserve all fixed BCM2712 MMIO & PCIe1 windows in Emu68's high-memory allocator */
-    addressSpaceAllocFixed(0x80000000u, 0x30000000u, "BCM2712 PCIe1 BAR");
-    addressSpaceAllocFixed(0xf2003000u, 0x00001000u, "BCM2712 SysTimer");
-    addressSpaceAllocFixed(0xf2480000u, 0x00003000u, "BCM2712 GIC-400");
-    addressSpaceAllocFixed(0xf2484000u, 0x00001000u, "BCM2712 RP1 APBS");
-    addressSpaceAllocFixed(0xf2517000u, 0x00001000u, "BCM2712 GIO_AON");
-    addressSpaceAllocFixed(0xf2c00000u, 0x0000d000u, "BCM2712 V3D 7.1");
-    addressSpaceAllocFixed(0xf2fff000u, 0x00001000u, "BCM2712 SDHCI");
-    addressSpaceAllocFixed(0xf3000000u, 0x00400000u, "BCM2712 RP1");
-    addressSpaceAllocFixed(0xf4000000u, 0x02000000u, "BCM2712 VC7/SoC");
-    addressSpaceAllocFixed(0xf6000000u, 0x02000000u, "BCM2712 Main-AXI");
+    /* Map all peripherals and rewrite the device tree accordingly */
+    platform_map_devices();
 
     /*
-     * Aggregate Pi 5 / CM5 MMIO windows (2 MiB block-aligned, Device-nGnRE) so all current and future
-     * 68k drivers (xHCI, DWC2, RP1 GbE, I2C/FrameThrower, VC7 HDMI Video/Audio, HVS, DMA, SPI, I2S,
-     * UART, GPIO, SDIO2, Fan, PCIe1 RC, etc.) share one clean mapping with zero duplicate aliases:
-     *   0xf3000000 ( 4 MiB) -> PA 0x1f_0000_0000  (full RP1 southbridge)
-     *   0xf4000000 (32 MiB) -> PA 0x10_7c00_0000  (BCM2712 VC7/HDMI/HVS/Mailbox/Timer/PM/GIO/AON/Thermal)
-     *   0xf6000000 (32 MiB) -> PA 0x10_0000_0000  (BCM2712 Main-AXI: DMA, PCIe, DWC2, SDHCI, SDIO2)
+     * The same registers at a second address, which m68k programs have built in: the 1 MHz timer (timing.h), SDHCI and
+     * GIO_AON (brcm-emmc) and the message interrupts of the RP1 (APBS, xhci). They are inside of the blocks mapped
+     * above. mmu_map_device_at() does not map a block twice, so this is done here, and "ranges" does not list them.
      */
-    mmu_map(0x1f00000000ULL, 0xf3000000ULL, 0x00400000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x107c000000ULL, 0xf4000000ULL, 0x02000000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x1000000000ULL, 0xf6000000ULL, 0x02000000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-
-    /* Special-case mappings outside the 3 aggregate windows or required for binary compatibility */
-    /* 1. PCIe1 768 MiB outbound BAR window (0x1b_0000_0000 -> 0x80000000, strictly Device-nGnRE) */
-    mmu_map(0x1b00000000ULL, 0x80000000ULL, 0x30000000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    /* 2. BCM2712 GIC-400 (0x10_7fff_9000 -> 0xf2480000, outside 32 MiB VC7 window) */
-    mmu_map(0x107fff9000ULL, 0xf2480000ULL, 0x3000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    /* 3. BCM2712 V3D 7.1 (0x10_0200_0000+, outside 32 MiB AXI window) */
-    mmu_map(0x1002000000ULL, 0xf2c00000ULL, 0x4000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x1002008000ULL, 0xf2c04000ULL, 0x6000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    mmu_map(0x1002030000ULL, 0xf2c0c000ULL, 0x1000ULL,
-            MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-    /* 4. Legacy fixed-address compatibility shims (timing.h 1MHz timer, brcm-emmc SDHCI+GIO_AON, xhci APBS MSI-X) */
+    addressSpaceAllocFixed(0xf2003000u, 0x00001000u, "BCM2712 SysTimer");
+    addressSpaceAllocFixed(0xf2484000u, 0x00001000u, "BCM2712 RP1 APBS");
+    addressSpaceAllocFixed(0xf2517000u, 0x00001000u, "BCM2712 GIO_AON");
+    addressSpaceAllocFixed(0xf2fff000u, 0x00001000u, "BCM2712 SDHCI");
     mmu_map(0x107c003000ULL, 0xf2003000ULL, 0x1000ULL,
             MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
     mmu_map(0x1000fff000ULL, 0xf2fff000ULL, 0x1000ULL,
@@ -175,40 +146,6 @@ void bcm2712_map_mmio_and_dt(void)
     __asm__ volatile("dsb sy; tlbi vmalle1; dsb sy; isb" ::: "memory");
 
     kprintf("[MMIO] BCM2712 aggregate windows: RP1=0xf3000000(4M) VC7=0xf4000000(32M) AXI=0xf6000000(32M)\n");
-
-    /* Rewrite /soc@107c000000 ranges to our compact 32-bit mapped windows so stock
-     * DT-walking drivers (gic400.library, brcm-emmc.device, mailbox.resource, etc.)
-     * translate BCM2712 peripherals cleanly without needing 40-bit ranges or custom
-     * /emu68/ shims. Format: <child_addr(1) parent_addr_hi(1) parent_addr_lo(1) size(1)>. */
-    of_node_t *soc_node = NULL;
-    of_node_t *sym_node = dt_find_node("/__symbols__");
-    if (sym_node) {
-        of_property_t *sp = dt_find_property(sym_node, "soc");
-        if (sp && sp->op_value)
-            soc_node = dt_find_node((const char *)sp->op_value);
-    }
-    if (!soc_node)
-        soc_node = dt_find_node("/soc@107c000000");
-    if (soc_node &&
-        dt_get_property_value_u32(dt_find_node("/"), "#address-cells", 1, 0) == 2 &&
-        dt_get_property_value_u32(soc_node, "#address-cells", 1, 1) == 1 &&
-        dt_get_property_value_u32(soc_node, "#size-cells", 1, 1) == 1) {
-        static const uint32_t soc_ranges[] = {
-            /* 1. VC7 / SoC 32 MiB window (timer, mailbox, disp_intr, hvs, gio_aon, pinctrl) */
-            0x7c000000u, 0x00000000u, 0xf4000000u, 0x02000000u,
-            /* 2. GIC-400 12 KiB window (GICD @ 0xf2480000, GICC @ 0xf2481000) */
-            0x7fff9000u, 0x00000000u, 0xf2480000u, 0x00003000u,
-            /* 3. Main-AXI 32 MiB window (SDHCI @ 0xf6fff000, DWC2 @ 0xf6480000, SDIO2 @ 0xf7100000) */
-            0x00000000u, 0x00000000u, 0xf6000000u, 0x02000000u,
-        };
-        of_property_t *rp = dt_find_property(soc_node, "ranges");
-        if (rp) {
-            rp->op_value  = (void *)soc_ranges;
-            rp->op_length = sizeof(soc_ranges);
-        } else {
-            dt_add_property(soc_node, "ranges", soc_ranges, sizeof(soc_ranges));
-        }
-    }
 
     of_node_t *emu68_node = dt_find_node("/emu68");
 

@@ -303,6 +303,7 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
     elseif(${TARGET} STREQUAL "bcm2712")
         list(APPEND TARGET_FILES
             src/bcm2712/start_bcm2712.c
+            src/bcm2712/guest_tree_bcm2712.c
             src/bcm2712/support_bcm2712.c
             src/bcm2712/bcm2712_hdmi.c
             src/raspi/topaz.c

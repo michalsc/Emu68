@@ -279,14 +279,6 @@ void intc_global_init()
             }
         }
 
-#ifdef BCM2712
-        if (gic_virt_base[0] >= 0x1000000000ULL) {
-            gic_virt_base[0] += 0xffffff9000000000ULL;
-        }
-        if (gic_virt_base[1] >= 0x1000000000ULL) {
-            gic_virt_base[1] += 0xffffff9000000000ULL;
-        }
-#endif
         gic_base = kernel_address(gic_virt_base[0]);
         gic_base_cpu = kernel_address(gic_virt_base[1]);
 
@@ -364,11 +356,6 @@ void intc_global_init()
             }
         }
 
-#ifdef BCM2712
-        if (local_intc_base >= 0x1000000000ULL) {
-            local_intc_base += 0xffffff9000000000ULL;
-        }
-#endif
         local_intc_base = kernel_address(local_intc_base);
         kprintf("[BOOT] Found Legacy INTC @ %p\n", local_intc_base);
     }
