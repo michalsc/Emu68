@@ -427,8 +427,10 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
             }
         }
     }
-    /* FLOGN */
-    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa07f) == 0x0014)
+    /* FLOGNP1, FLOGN, FLOG10, FLOG2 */
+    else if ((opcode & 0xffc0) == 0xf200 &&
+             ((opcode2 & 0xa07f) == 0x0006 || (opcode2 & 0xa07f) == 0x0014 ||
+              (opcode2 & 0xa07f) == 0x0015 || (opcode2 & 0xa07f) == 0x0016))
     {
         length = 2;
         if (opcode2 & 0x4000)
