@@ -101,7 +101,12 @@ struct INT_shadow {
     uint16_t INTENA;
     uint16_t INTREQ;
     uint8_t  ARMPending;
-} INT_shadow;
+} INT_shadow = {
+#ifndef PISTORM_ANY_MODEL
+    /* No Paula here: nothing ever writes INTENA, so keep INTEN and EXTER set */
+    .INTENA = 0x6000
+#endif
+};
 
 extern struct M68KState *__m68k_state;
 
