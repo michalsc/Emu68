@@ -3980,7 +3980,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         }
     }
     /* FMOVE to MEM */
-    else if ((opcode & 0xffc0) == 0xf200 && ((opcode2 & 0xe07f) == 0x6000 || (opcode2 & 0xfc00) == 0x6c00 || (opcode2 & 0xfc0f) == 0x7c00))
+    else if (M68K_IsFMoveToMem(opcode, opcode2))
     {
         uint8_t fp_src = (opcode2 >> 7) & 7;
         fp_src = RA_MapFPURegister(ctx, fp_src);

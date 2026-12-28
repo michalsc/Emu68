@@ -95,6 +95,13 @@ struct FPUOpcodeDef {
     uint8_t             od_OpSize;
 };
 
+static inline bool M68K_IsFMoveToMem(uint16_t opcode, uint16_t opcode2)
+{
+    /* Packed stores encode an immediate or register k-factor in the low bits. */
+    return (opcode & 0xffc0) == 0xf200 &&
+        ((opcode2 & 0xe07f) == 0x6000 || (opcode2 & 0xfc00) == 0x6c00 || (opcode2 & 0xfc0f) == 0x7c00);
+}
+
 int M68K_GetINSNLength(uint16_t *insn_stream);
 int M68K_IsBranch(uint16_t *insn_stream);
 uint16_t *M68K_TryFollowBranch(uint16_t *insn_stream);
