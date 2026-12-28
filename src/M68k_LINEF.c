@@ -10,6 +10,7 @@
 
 #include "support.h"
 #include "M68k.h"
+#include <emu68/m68k/fpu.h>
 #include "RegisterAllocator.h"
 #include "EmuFeatures.h"
 #include "lists.h"
@@ -21,9 +22,6 @@
 extern uint8_t reg_Load96;
 extern uint8_t reg_Save96;
 extern uint32_t val_FPIAR;
-
-uint64_t Load96bit(uintptr_t __ignore, uintptr_t base);
-uint64_t Store96bit(uintptr_t value, uintptr_t base);
 
 void get_Load96(struct TranslatorContext *ctx)
 {
@@ -137,12 +135,6 @@ double const __attribute__((used)) FPUConstants[128] = {
     [C_LG6] =       1.531383769920937332e-01,
     [C_LG7] =       1.479819860511658591e-01,
 };
-
-typedef union 
-{
-    uint8_t  c[12];
-    uint32_t i[3];
-} packed_t;
 
 double my_pow10(int exp);
 int my_log10(double v);
