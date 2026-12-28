@@ -72,6 +72,19 @@ enum {
 /* FPU constants are stored here */
 extern double const FPUConstants[128];
 
+enum FPUOpSize {
+    SIZE_L = 0,
+    SIZE_S = 1,
+    SIZE_X = 2,
+    SIZE_P = 3,
+    SIZE_W = 4,
+    SIZE_D = 5,
+    SIZE_B = 6,
+    SIZE_Pdyn = 7,
+};
+
+extern uint8_t FPUDataSize[8];
+
 typedef union
 {
     uint8_t  c[12];
