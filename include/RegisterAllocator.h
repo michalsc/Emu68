@@ -13,6 +13,10 @@
 #include <stdint.h>
 #include "M68k.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 void RA_TouchM68kRegister(struct TranslatorContext *ctx, uint8_t m68k_reg);
 void RA_SetDirtyM68kRegister(struct TranslatorContext *ctx, uint8_t m68k_reg);
 void RA_InsertM68kRegister(struct TranslatorContext *ctx, uint8_t m68k_reg);
@@ -66,5 +70,9 @@ void RA_StoreFPSR(struct TranslatorContext *ctx);
 
 void EMIT_SaveRegFrame(struct TranslatorContext *ctx, uint32_t mask);
 void EMIT_RestoreRegFrame(struct TranslatorContext *ctx, uint32_t mask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _REGISTER_ALLOCATOR_H */
