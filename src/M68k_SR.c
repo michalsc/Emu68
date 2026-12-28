@@ -643,6 +643,11 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
             }
         }
     }
+    /* FDBcc, has to be checked before FScc */
+    else if ((opcode & 0xfff8) == 0xf248 && (opcode2 & 0xffc0) == 0)
+    {
+        length = 3;
+    }
     /* FScc */
     else if ((opcode & 0xffc0) == 0xf240 && (opcode2 & 0xffc0) == 0)
     {
