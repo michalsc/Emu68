@@ -323,6 +323,22 @@ void init_display(struct Size dimensions, void **fb_out, uint32_t *pitch_out) {
     kprintf("[BOOT] Display %ux%u, FB bus=0x%08x pa=0x%08x pitch=%u\n",
             dimensions.width, dimensions.height, bus_base, pa, fb_pitch);
 
+    /* A 68k that draws to this buffer itself (a native graphics.library, no
+     * chipset, no RTG board) must reach it directly: left out of its map,
+     * each write traps and lands through the cached kernel alias, where
+     * the pixels wait in the data cache while the display reads memory. */
+    uint32_t fb_size = rd32le(BCM2712_VPU_PROP_VA + (pos_base + 1u) * 4u);
+    static uint32_t mapped_pa, mapped_size;
+    if (fb_size && (pa != mapped_pa || fb_size != mapped_size)) {
+        uintptr_t fb_start = (uintptr_t)pa & ~(uintptr_t)0xfff;
+        uintptr_t fb_end = ((uintptr_t)pa + fb_size + 0xfff) & ~(uintptr_t)0xfff;
+        mmu_map(fb_start, fb_start, fb_end - fb_start,
+                MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_UNCACHED, 0);
+        mapped_pa = pa;
+        mapped_size = fb_size;
+        kprintf("[BOOT] Display buffer %p-%p mapped for the 68k\n", fb_start, fb_end - 1);
+    }
+
     if (fb_out)    *fb_out    = va;
     if (pitch_out) *pitch_out = fb_pitch;
 }
