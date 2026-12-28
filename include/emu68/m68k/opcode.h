@@ -70,6 +70,7 @@ int M68K_GetLineDLength(uint16_t *insn_stream);
 int M68K_GetLineELength(uint16_t *insn_stream);
 int M68K_GetLineFLength(uint16_t *insn_stream);
 uint8_t SR_GetEALength(uint16_t *insn_stream, uint8_t ea, uint8_t imm_size);
+int FPSR_Update_Needed(uint16_t *ptr, int level);
 
 typedef uint32_t (*EMIT_Function)(struct TranslatorContext *ctx, uint16_t opcode);
 typedef void (*INTERPRET_Function)(uint32_t opcode);
