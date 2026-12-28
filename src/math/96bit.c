@@ -1,13 +1,11 @@
 #include <stdint.h>
 
+#define likely(x)      __builtin_expect(!!(x), 1)
 #define unlikely(x)    __builtin_expect(!!(x), 0)
 
-uint64_t Load96bit(uintptr_t __ignore, uintptr_t base)
+/* Handles all values. Kept out of line, so that the common case does not need to save registers */
+static __attribute__((noinline)) uint64_t Load96bitAny(uint32_t exp, uint64_t mant)
 {
-    (void)__ignore;
-    
-    uint16_t exp = *(uint16_t *)base;
-    uint64_t mant = *(uint64_t *)(base + 4);
     uint64_t ret;
     int32_t e;
 
@@ -70,7 +68,27 @@ uint64_t Load96bit(uintptr_t __ignore, uintptr_t base)
     return ret;
 }
 
-void Store96bit(uint64_t value, uintptr_t base)
+uint64_t Load96bit(uintptr_t __ignore, uintptr_t base)
+{
+    (void)__ignore;
+
+    const uint32_t exp = *(uint16_t *)base;
+    const uint64_t mant = *(uint64_t *)(base + 4);
+    const uint32_t e = (exp & 0x7fff) - 0x3fff + 0x3ff;
+
+    /*
+        Common case, the value fits a normalized double. This single test rules out zero,
+        denormals, infinity, NaN and everything outside of the double range.
+    */
+    if (likely(e - 1 < 0x7fe)) {
+        return ((uint64_t)(exp >> 15) << 63) | ((uint64_t)e << 52) | ((mant >> 11) & 0xfffffffffffffULL);
+    }
+
+    return Load96bitAny(exp, mant);
+}
+
+/* Handles all values. Kept out of line, so that the common case does not need to save registers */
+static __attribute__((noinline)) void Store96bitAny(uint64_t value, uintptr_t base)
 {
     uint32_t exp = (value & 0x8000000000000000ULL) >> 32;
     uint64_t mant = 0x8000000000000000ULL;
@@ -115,4 +133,18 @@ void Store96bit(uint64_t value, uintptr_t base)
 
     *(uint32_t *)base = exp;
     *(uint64_t *)(base + 4) = mant;
+}
+
+void Store96bit(uint64_t value, uintptr_t base)
+{
+    const uint32_t e = (value >> 52) & 0x7ff;
+
+    /* Common case: normalized double, neither zero, subnormal, infinity nor NaN */
+    if (likely(e != 0 && e != 0x7ff)) {
+        *(uint64_t *)(base + 4) = 0x8000000000000000ULL | (value << 11);
+        *(uint32_t *)base = (((uint32_t)(value >> 63) << 15) | (e - 0x3ff + 0x3fff)) << 16;
+        return;
+    }
+
+    Store96bitAny(value, base);
 }
