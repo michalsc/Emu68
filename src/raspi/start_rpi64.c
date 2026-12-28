@@ -26,6 +26,7 @@
 #include "version.h"
 #include "globals.h"
 #include "address_space.h"
+#include "device_map.h"
 #include "logo/logo_emu68.h"
 #include "logo/logo_ppc.h"
 #include "logo/logo_pistorm.h"

@@ -70,6 +70,7 @@ set(BASE_FILES
     src/cache.c
     src/globals.c
     src/address_space.c
+    src/device_map.c
 )
 
 set(INTERPRETER_FILES
