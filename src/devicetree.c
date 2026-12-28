@@ -120,6 +120,7 @@ of_node_t * dt_build_node(of_node_t *parent)
 
     if (e != NULL)
     {
+        e->on_next = NULL;
         if (parent != NULL)
         {
             e->on_next = parent->on_children;
