@@ -328,8 +328,8 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
             }
         }
     }
-    /* FDIV */
-    else if ((opcode & 0xffc0) == 0xf200 && ((opcode2 & 0xa07f) == 0x0020 || (opcode2 & 0xa07b) == 0x0060))
+    /* FDIV, FSGLDIV, FSDIV, FDDIV */
+    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa03b) == 0x0020)
     {
         length = 2;
         if (opcode2 & 0x4000)
@@ -544,8 +544,8 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
         length = 2;
         need_ea = 1;
     }
-    /* FMUL */
-    else if ((opcode & 0xffc0) == 0xf200 && ((opcode2 & 0xa07f) == 0x0023 || (opcode2 & 0xa07b) == 0x0063))
+    /* FMUL, FSGLMUL, FSMUL, FDMUL */
+    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xa03b) == 0x0023)
     {
         length = 2;
         if (opcode2 & 0x4000)
