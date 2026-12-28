@@ -820,6 +820,9 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
 
                 default:
                     kprintf("[JIT] I don't know how to deal with fixup type 0x%08x\n", eb2->eb_Fixup1Type);
+                    /* The jump has no valid target, stop here instead of running it */
+                    *eb2->eb_Fixup1Location = udf(0x0bad);
+                    break;
             }
 
             switch (eb2->eb_Fixup2Type)
@@ -840,6 +843,9 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
 
                 default:
                     kprintf("[JIT] I don't know how to deal with fixup type 0x%08x\n", eb2->eb_Fixup2Type);
+                    /* The jump has no valid target, stop here instead of running it */
+                    *eb2->eb_Fixup2Location = udf(0x0bad);
+                    break;
             }
         }
         else
@@ -873,6 +879,9 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
 
                 default:
                     kprintf("[JIT] I don't know how to deal with fixup type 0x%08x\n", eb->eb_FixupType);
+                    /* The jump has no valid target, stop here instead of running it */
+                    *eb->eb_FixupLocation = udf(0x0bad);
+                    break;
             }
         }
 

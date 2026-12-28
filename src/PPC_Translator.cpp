@@ -1914,6 +1914,9 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
 
                 default:
                     kprintf("[PPC] I don't know how to deal with fixup type 0x%08x\n", eb->eb_Fixup[i].type);
+                    /* The jump has no valid target, stop here instead of running it */
+                    *eb->eb_Fixup[i].location = udf(0x0bad);
+                    break;
             }
         }
 
