@@ -93,13 +93,9 @@ void STOP(uint32_t)
         uint64_t t0, t1;
         asm volatile("mrs %0, CNTPCT_EL0":"=r"(t0));
         if ((sr & (SR_T0 | SR_T1)) == 0) {
-#ifndef PISTORM_ANY_MODEL
-            asm volatile("wfi":::"memory");
-#else
             while(getCTX()->INT64 == 0) {
                 asm volatile("wfe":::"memory");
             }
-#endif
         }
         asm volatile("mrs %0, CNTPCT_EL0":"=r"(t1));
         getCTX()->IDLE_TIME += t1 - t0;
