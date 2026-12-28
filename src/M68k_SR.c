@@ -648,6 +648,15 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
     {
         length = 3;
     }
+    /* FTRAPcc overlaps FScc and has an optional immediate operand. */
+    else if (opcode >= 0xf27a && opcode <= 0xf27c && (opcode2 & 0xffc0) == 0) {
+        length = 2;
+        if (opcode == 0xf27a) {
+            length += 1;
+        } else if (opcode == 0xf27b) {
+            length += 2;
+        }
+    }
     /* FScc */
     else if ((opcode & 0xffc0) == 0xf240 && (opcode2 & 0xffc0) == 0)
     {
