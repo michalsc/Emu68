@@ -494,7 +494,7 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
         }
     }
     /* FMOVE to MEM */
-    else if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xe07f) == 0x6000)
+    else if (M68K_IsFMoveToMem(opcode, opcode2))
     {
         length = 2;
         need_ea = 1;
