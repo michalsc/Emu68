@@ -1740,10 +1740,6 @@ static uint32_t EMIT_STOP(struct TranslatorContext *ctx, uint16_t opcode)
 
     EMIT(ctx, mrs(timereg, sys_CNTPCT_EL0));
 
-#ifndef PISTORM_ANY_MODEL
-    /* Non pistorm machines wait for interrupt only */
-    EMIT(ctx, wfi());
-#else
     uint32_t *start, *end;
 
     // Don't wait for event if IRQ is already pending
@@ -1754,14 +1750,16 @@ static uint32_t EMIT_STOP(struct TranslatorContext *ctx, uint16_t opcode)
 
     start = ctx->tc_CodePtr;
 
-    /* PiStorm waits for event and checks INT - aggregate of ~IPL0 and ARM */
+    /*
+        Wait for event and check INT64 - aggregate of all interrupt sources. The PPC and
+        housekeeper cores signal with SEV, a taken ARM interrupt sets the event on ERET
+    */
     EMIT(ctx, 
         wfe(),
         ldr64_offset(ctxReg, tmpreg, __builtin_offsetof(struct M68KState, INT64))
     );
     end = ctx->tc_CodePtr;
     EMIT(ctx, cbz_64(tmpreg, start - end));
-#endif
 
     EMIT(ctx, 
         mrs(tmpreg, sys_CNTPCT_EL0),
