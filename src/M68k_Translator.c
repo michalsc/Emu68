@@ -278,8 +278,6 @@ uint32_t prologue_size = 0;
 uint32_t epilogue_size = 0;
 uint32_t conditionals_count = 0;
 
-void M68K_PrintContext(void *);
-
 // Bad hack: two registers holding addresses of Load96bit and Save96bit
 uint8_t reg_Load96;
 uint8_t reg_Save96;
@@ -1323,8 +1321,6 @@ void M68K_DumpStats()
 
 void EMIT_InjectPrintContext(struct TranslatorContext *ctx)
 {
-    extern void M68K_PrintContext(void*);
-
     union {
         uint64_t u64;
         uint16_t u16[4];

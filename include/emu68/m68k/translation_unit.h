@@ -98,6 +98,9 @@ struct ChainSlot
     uint32_t    cs_M68kAddress;
 } __attribute__((packed, may_alias));
 
+struct M68KState;
+void M68K_PrintContext(struct M68KState *m68k);
+
 void M68K_PushReturnAddress(uint16_t *ret_addr);
 uint16_t *M68K_PopReturnAddress(uint8_t *success);
 void M68K_ResetReturnStack();

@@ -65,7 +65,6 @@ extern struct INT_shadow {
 } INT_shadow;
 //void M68K_LoadContext(struct M68KState *ctx);
 //void M68K_SaveContext(struct M68KState *ctx);
-void M68K_PrintContext(struct M68KState *ctx);
 
 void M68K_LoadContext(struct M68KState *ctx)
 {
