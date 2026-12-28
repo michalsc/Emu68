@@ -457,6 +457,7 @@ void EMIT_JumpOnFPUCondition(struct TranslatorContext *ctx, uint8_t fpu_conditio
                 tst_reg(fpsr, cond_tmp, LSL, 0),
                 b_cc(A64_CC_NE, 0)
             );
+            if (jump_type) *jump_type = FIXUP_BCC;
             break;
 
         case F_CC_OR:
