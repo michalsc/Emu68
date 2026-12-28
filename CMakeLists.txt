@@ -71,6 +71,7 @@ set(BASE_FILES
     src/globals.c
     src/address_space.c
     src/device_map.c
+    src/guest_tree.c
 )
 
 set(INTERPRETER_FILES

@@ -145,6 +145,7 @@ extern void * jit_tlsf;
 struct MemoryBlock {
     uintptr_t mb_Base;
     uintptr_t mb_Size;
+    uintptr_t mb_SizeMapped;    // How much of it the m68k can use, from mb_Base on. boot() sets it
 };
 
 extern struct MemoryBlock *sys_memory;

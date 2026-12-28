@@ -33,6 +33,7 @@
 #include "intc.h"
 #include "globals.h"
 #include "address_space.h"
+#include "guest_tree.h"
 #ifdef PISTORM_ANY_MODEL
 #include "ps_protocol.h"
 #endif
@@ -1272,6 +1273,12 @@ void boot(void *dtree)
                 {
                     top_of_ram = sys_memory[block].mb_Base + size;
                 }
+
+                sys_memory[block].mb_SizeMapped = size;
+            }
+            else
+            {
+                sys_memory[block].mb_SizeMapped = 0;
             }
         }
 
@@ -1307,6 +1314,8 @@ void boot(void *dtree)
                 reg[0] + reg[1] - 1, 
                 reg[1] >> 20);
             mmu_map(reg[0], reg[0], reg[1], MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_WRITETHROUGH, 0);
+            guestTreeAddReservedMemory("rtg", reg[0], reg[1],
+                "emu68,rtg-memory", sizeof("emu68,rtg-memory"), "write-through");
         }
 
         if ((p = dt_find_property(dt_find_node("/emu68"), "unicam-mem"))) {
@@ -1316,6 +1325,8 @@ void boot(void *dtree)
                 reg[0] + reg[1] - 1, 
                 reg[1] >> 20);
             mmu_map(reg[0], reg[0], reg[1], MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_UNCACHED, 0);
+            guestTreeAddReservedMemory("unicam", reg[0], reg[1],
+                "emu68,unicam-memory", sizeof("emu68,unicam-memory"), "uncached");
         }
 
         if ((p = dt_find_property(dt_find_node("/emu68/cma@0"), "reg"))) {
@@ -1325,6 +1336,8 @@ void boot(void *dtree)
                 reg[0] + reg[1] - 1, 
                 reg[1] >> 20);
             mmu_map(reg[0], reg[0], reg[1], MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_UNCACHED, 0);
+            guestTreeAddReservedMemory("cma", reg[0], reg[1],
+                "emu68,cma\0shared-dma-pool", sizeof("emu68,cma\0shared-dma-pool"), "uncached");
         }
 
         uint32_t m68k_jit_size = dt_get_property_value_u32(dt_find_node("/emu68"), "m68k-jit-size", 0, FALSE) << 20;
