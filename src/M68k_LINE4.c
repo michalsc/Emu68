@@ -15,8 +15,6 @@
 #include "globals.h"
 #include "intc.h"
 
-extern uint32_t insn_count;
-
 uint32_t EMIT_CLR_B_REG(struct TranslatorContext *ctx, uint16_t opcode)
 {
     uint8_t update_mask = M68K_GetSRMask(ctx->tc_M68kCodePtr - 1);

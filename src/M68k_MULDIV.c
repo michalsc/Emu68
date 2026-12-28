@@ -247,7 +247,6 @@ uint32_t EMIT_DIVS_W(struct TranslatorContext *ctx, uint16_t opcode)
         RA_StoreFPSR(ctx);
 
 #if EMU68_INSN_COUNTER        
-        extern uint32_t insn_count;
         uint8_t tmp = RA_AllocARMRegister(ctx);
         EMIT_LoadImmediate(ctx, tmp, insn_count);
         EMIT(ctx, 
@@ -360,7 +359,6 @@ uint32_t EMIT_DIVU_W(struct TranslatorContext *ctx, uint16_t opcode)
         RA_StoreFPSR(ctx);
         
 #if EMU68_INSN_COUNTER        
-        extern uint32_t insn_count;
         uint8_t tmp = RA_AllocARMRegister(ctx);
         EMIT_LoadImmediate(ctx, tmp, insn_count);
         EMIT(ctx, 
@@ -486,7 +484,6 @@ uint32_t EMIT_DIVUS_L(struct TranslatorContext *ctx, uint16_t opcode)
         RA_StoreFPSR(ctx);
         
 #if EMU68_INSN_COUNTER        
-        extern uint32_t insn_count;
         uint8_t tmp = RA_AllocARMRegister(ctx);
         EMIT_LoadImmediate(ctx, tmp, insn_count);
         EMIT(ctx, 
