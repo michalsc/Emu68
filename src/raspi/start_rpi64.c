@@ -25,8 +25,7 @@
 #include "RegisterAllocator.h"
 #include "version.h"
 #include "globals.h"
-#include "address_space.h"
-#include "device_map.h"
+#include "guest_tree.h"
 #include "logo/logo_emu68.h"
 #include "logo/logo_ppc.h"
 #include "logo/logo_pistorm.h"
@@ -34,7 +33,6 @@
 #include "ps_protocol.h"
 #endif
 
-bool first_map;
 void _start();
 void _boot();
 void move_kernel(intptr_t from, intptr_t to);
@@ -478,223 +476,13 @@ uintptr_t top_of_ram;
 #include "ps_protocol.h"
 #endif
 
-// Combine consecutive device tree cells into a single 64-bit value
-static uint64_t read_cells(const uint32_t *cells, int count)
-{
-    uint64_t value = 0;
-
-    while (count-- > 0)
-    {
-        value = (value << 32) | BE32(*cells++);
-    }
-
-    return value;
-}
-
-// Helper function to map peripheral ranges
-void map_peripheral_ranges(char *node_name)
-{
-    int is_scb = strcmp(node_name, "/scb") == 0;
-
-    of_node_t *e = dt_find_node(node_name);
-    if (!e)
-        return;
-
-    of_property_t *p = dt_find_property(e, "ranges");
-    if (!p)
-        return;
-
-    uint32_t *ranges = p->op_value;
-    int32_t len = p->op_length;
-
-    int addr_cpu_len = dt_get_property_value_u32(e->on_parent, "#address-cells", 1, FALSE);
-    int addr_bus_len = dt_get_property_value_u32(e, "#address-cells", 1, TRUE);
-    int size_bus_len = dt_get_property_value_u32(e, "#size-cells", 1, TRUE);
-
-    const int entry_len = addr_bus_len + addr_cpu_len + size_bus_len;
-
-    for (; len > 0; len -= sizeof(uint32_t) * entry_len, ranges += entry_len)
-    {
-        uint32_t *cpu_cells = ranges + addr_bus_len;
-        const uint64_t addr_bus = read_cells(ranges, addr_bus_len);
-        const uint64_t addr_cpu = read_cells(cpu_cells, addr_cpu_len);
-        const uint64_t addr_len = read_cells(cpu_cells + addr_cpu_len, size_bus_len);
-        uintptr_t virt = AS_INVALID;
-
-        /* Ignore large identity mappings in /scb branch */
-        if (is_scb && addr_bus == addr_cpu)
-        {
-            continue;
-        }
-
-        /* The allocator takes 32-bit sizes, reject anything exceeding its window */
-        if (addr_len <= AS_SIZE)
-        {
-            if (first_map) {
-                virt = addressSpaceAllocFixed(0xf2000000, addr_len, e->on_name);
-                first_map = false;
-            } else {
-                virt = addressSpaceAlloc(addr_len, e->on_name);
-            }
-        }
-
-        if (virt == AS_INVALID)
-        {
-            kprintf("[BOOT] FATAL: No address space for %s range, cpu: %08x%08x, len: %08x%08x\n", e->on_name,
-                    (uint32_t)(addr_cpu >> 32), (uint32_t)addr_cpu, (uint32_t)(addr_len >> 32), (uint32_t)addr_len);
-            continue;
-        }
-
-        mmu_map(addr_cpu, virt, addr_len,
-                MMU_ACCESS | MMU_ALLOW_EL0 | MMU_ATTR_DEVICE, 0);
-
-        kprintf("bus: %08x%08x, cpu: %08x%08x, virt: %08x, len: %08x\n",
-                (uint32_t)(addr_bus >> 32), (uint32_t)addr_bus, (uint32_t)(addr_cpu >> 32), (uint32_t)addr_cpu,
-                (uint32_t)virt, (uint32_t)addr_len);
-
-        /* Store the new CPU address. It is always 32-bit, so clear all upper cells */
-        for (int i = 0; i < addr_cpu_len - 1; i++)
-        {
-            cpu_cells[i] = 0;
-        }
-        cpu_cells[addr_cpu_len - 1] = BE32((uint32_t)virt);
-
-        #if 0
-        if (addr_bus == 0x40000000) {
-            extern uintptr_t local_intc_base;
-            local_intc_base = *start_map << 21;
-        }
-        #endif
-    }
-}
-
-/* Helper to clamp and map PCIe MMIO window and publish DT properties */
-static void map_pcie_mmio_window()
-{
-    /* Resolve PCIe node via alias pcie0 */
-    of_node_t *pcie = NULL;
-    of_node_t *aliases = dt_find_node("/aliases");
-    of_node_t *emu68 = dt_find_node("/emu68");
-    uintptr_t pcie_window_size = 0x04000000;
-
-    /* The window size is clamped to 64MB or whatever user specified to Emu68 */
-    if (emu68) {
-        pcie_window_size = dt_get_property_value_u32(emu68, "pcie-window-size", 0x04000000u, 0);
-    }
-
-    if (aliases)
-    {
-        of_property_t *ap = dt_find_property(aliases, "pcie0");
-        if (ap && ap->op_value && ap->op_length > 0)
-        {
-            pcie = dt_find_node((char *)ap->op_value);
-        }
-    }
-
-    if (!pcie)
-    {
-        kprintf("[PCIE] No PCIe node, skipping\n");
-        return;
-    }
-
-    of_property_t *rp = dt_find_property(pcie, "ranges");
-    if (!rp)
-    {
-        kprintf("[PCIE] FATAL: Unable to find PCIe ranges property\n");
-        return;
-    }
-
-    uint32_t *ranges = (uint32_t *)rp->op_value;
-    int len = rp->op_length;
-
-    int addr_cpu_len = dt_get_property_value_u32(pcie->on_parent, "#address-cells", 2, FALSE);
-    int addr_bus_len = dt_get_property_value_u32(pcie, "#address-cells", 3, TRUE);
-    int size_bus_len = dt_get_property_value_u32(pcie, "#size-cells", 2, TRUE);
-
-    while (len > 0)
-    {
-        /* Decode the child (PCI) address space code from the first cell */
-        uint32_t space_code = BE32(ranges[0]);
-        int is_mem32 = ((space_code & 0x03000000u) == 0x02000000u);
-        int is_prefetch = ((space_code & 0x40000000u) != 0);
-        kprintf("[PCIE] space_code=%08x mem32=%d prefetch=%d\n", space_code, is_mem32, is_prefetch);
-
-        if (is_mem32 && !is_prefetch)
-        {
-            uint64_t phys;
-            uintptr_t virt;
-
-            if (addr_cpu_len >= 2)
-            {
-                phys = BE32(ranges[addr_bus_len + addr_cpu_len - 2]);
-                phys = (phys << 32) | BE32(ranges[addr_bus_len + addr_cpu_len - 1]);
-            } else if (addr_cpu_len == 1) {
-                phys = BE32(ranges[addr_bus_len + addr_cpu_len - 1]);
-            } else {
-                kprintf("[PCIE] Unsupported addr_cpu_len %d in PCIe ranges\n", addr_cpu_len);
-                break;
-            }
-
-            virt = mmu_map_device(phys, pcie_window_size, pcie->on_name);
-            if (virt == 0)
-            {
-                kprintf("[PCIE] FATAL: Out of low-virt address space for PCIe MMIO!\n");
-                break;
-            }
-
-            if (size_bus_len >= 2) {
-                ranges[addr_bus_len + addr_cpu_len + size_bus_len - 2] = 0;
-            }
-            ranges[addr_bus_len + addr_cpu_len + size_bus_len - 1] = BE32(pcie_window_size);
-
-            kprintf("[PCIE] MMIO: phys=%08x%08x virt=%08x size=%08x\n",
-                    (uint32_t)(phys >> 32), (uint32_t)phys, (uint32_t)virt, (uint32_t)pcie_window_size);
-
-            /* Expose phys/virt/size as emu68-specific properties for the guest */
-            uint32_t buf64[2];
-            buf64[0] = BE32((uint32_t)(phys >> 32));
-            buf64[1] = BE32((uint32_t)(phys & 0xffffffffu));
-            dt_add_property(pcie, "emu68,pci-mmio-phys", buf64, sizeof(buf64));
-
-            buf64[0] = BE32(virt);
-            dt_add_property(pcie, "emu68,pci-mmio-virt", buf64, sizeof(buf64[0]));
-
-            buf64[0] = BE32(pcie_window_size);
-            dt_add_property(pcie, "emu68,pci-mmio-size", buf64, sizeof(buf64[0]));
-
-            /* Only adjust/map the first non-prefetchable mem32 window */
-            break;
-        }
-
-        len -= sizeof(int32_t) * (addr_bus_len + addr_cpu_len + size_bus_len);
-        ranges += addr_bus_len + addr_cpu_len + size_bus_len;
-    }
-}
-
 void platform_init()
 {
-    /* 
-        Compatibility fix - the first address mapping is enforced at 0xf2000000 base,
-        because way too many drivers depend on that - it shall change in future though.
-    */
-    first_map = true;
-
     /*
-        Prepare mapping for peripherals. Use and update the data from device tree here
-        All peripherals are mapped in the lower 4G address space so that they can be
-        accessed from m68k.
+        Map the peripherals and the PCIe MMIO window. All of them get an address in the lower 4G so that
+        they can be accessed from m68k. The device tree is updated accordingly.
     */
-    map_peripheral_ranges("/soc");
-    map_peripheral_ranges("/scb");
-
-    /* 
-        Map PCIe MMIO window if PCIe is present.
-        Reduces the window size to 64 MiB to fit into the low-virt area.
-        Exposes the phys/virt/size as emu68,pci-mmio-phys/virt/size properties.
-        The mapping in ranges remains using physical address.
-        The PCIe driver needs both the physical and virtual address.
-    */
-    map_pcie_mmio_window();
+    platform_map_devices();
 }
 
 void platform_post_init()
@@ -1120,7 +908,7 @@ static of_node_t* findCompatible(of_node_t* node, const char* name)
     return NULL;
 }
 
-// Get the address of the registers of a device, as mapped by map_peripheral_ranges().
+// Get the address of the registers of a device, as mapped by platform_map_devices().
 // Returns 0 if the board does not have such a device
 static uintptr_t findRegisters(const char* compatible, of_node_t** node)
 {
@@ -1137,7 +925,7 @@ static uintptr_t findRegisters(const char* compatible, of_node_t** node)
     }
 
     const int addr_len = dt_get_property_value_u32(e->on_parent, "#address-cells", 1, FALSE);
-    const uint64_t addr = read_cells(reg->op_value, addr_len);
+    const uint64_t addr = dt_read_cells(reg->op_value, addr_len);
 
     for (int i = 0; i < 2; i++) {
         of_node_t* bus = dt_find_node(BUSES[i]);
@@ -1154,11 +942,11 @@ static uintptr_t findRegisters(const char* compatible, of_node_t** node)
         const uint32_t* range = p->op_value;
 
         for (int len = p->op_length; len > 0; len -= sizeof(uint32_t) * entry_len, range += entry_len) {
-            const uint64_t addr_bus = read_cells(range, addr_bus_len);
-            const uint64_t addr_virt = read_cells(range + addr_bus_len, addr_cpu_len);
-            const uint64_t size = read_cells(range + addr_bus_len + addr_cpu_len, size_bus_len);
+            const uint64_t addr_bus = dt_read_cells(range, addr_bus_len);
+            const uint64_t addr_virt = dt_read_cells(range + addr_bus_len, addr_cpu_len);
+            const uint64_t size = dt_read_cells(range + addr_bus_len + addr_cpu_len, size_bus_len);
 
-            // map_peripheral_ranges() leaves the identity mapping of /scb as it was
+            // A record with equal addresses maps no device
             if (addr >= addr_bus && addr - addr_bus < size && addr_virt >= 0xf0000000 && addr_virt <= 0xffffffff
                 && addr_bus != addr_virt) {
                 // The lower addresses belong to the m68k if its MMU is active
