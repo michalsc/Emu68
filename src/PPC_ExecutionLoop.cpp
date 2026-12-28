@@ -417,17 +417,30 @@ volatile uint64_t* ppc_counter_addr;
 #endif
 
 static struct Emu68::PPC::PPCState * volatile g_ppc_state = nullptr;
-static volatile uint32_t g_ppc_running = 0u;
-static volatile uint32_t g_ppc_paused  = 0u;
-static volatile uint32_t g_ppc_resume  = 0u;
+
+/*
+    Handshake between the core resetting the Amiga and the PPC core. g_ppc_hold is written by the
+    resetting core only, g_ppc_run_state by the PPC core only. Each side writes its own variable
+    first and reads the other one afterwards (both sequentially consistent), so a reset arriving
+    while the PPC is starting up is always seen by at least one of them: either the PPC does not
+    enter its main loop, or the resetting core sees it running and stops it with INT.RESET.
+    The three flags used before skipped the pause between a resume and the PPC entering its main
+    loop, and could leave the PPC parked for good after a pause timeout.
+*/
+enum { PPC_PARKED = 0, PPC_RUNNING = 1 };
+static uint32_t g_ppc_run_state = PPC_PARKED;
+static uint32_t g_ppc_hold = 0u;
 
 extern "C" void PPC_PauseForReset(void)
 {
-    if (!__atomic_load_n(&g_ppc_running, __ATOMIC_ACQUIRE) || !g_ppc_state) {
+    /* From now on the PPC core will not enter its main loop */
+    __atomic_store_n(&g_ppc_hold, 1u, __ATOMIC_SEQ_CST);
+
+    /* Not started yet, or parked already */
+    if (__atomic_load_n(&g_ppc_run_state, __ATOMIC_SEQ_CST) != PPC_RUNNING || !g_ppc_state) {
         return;
     }
-    __atomic_store_n(&g_ppc_paused, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ppc_resume, 0u, __ATOMIC_RELEASE);
+
     g_ppc_state->INT.RESET = 1u;
     __asm__ volatile("dsb sy; sev" ::: "memory");
 
@@ -435,7 +448,7 @@ extern "C" void PPC_PauseForReset(void)
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
     __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t0));
     uint64_t limit = frq / 5ULL; /* 200 ms safety timeout */
-    while (!__atomic_load_n(&g_ppc_paused, __ATOMIC_ACQUIRE)) {
+    while (__atomic_load_n(&g_ppc_run_state, __ATOMIC_ACQUIRE) == PPC_RUNNING) {
         __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
         if ((now - t0) >= limit) {
             kprintf("[PPC] WARNING: PauseForReset timeout!\n");
@@ -456,12 +469,28 @@ extern "C" void PPC_ResumeAfterReset(void)
         __m68k_state->INTF.PPC = 0;
     }
 
-    if (!__atomic_load_n(&g_ppc_paused, __ATOMIC_ACQUIRE)) {
-        return;
-    }
-    __atomic_store_n(&g_ppc_paused, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ppc_resume, 1u, __ATOMIC_RELEASE);
+    /* Unconditional: also after a pause that timed out, or one that found the PPC not running */
+    __atomic_store_n(&g_ppc_hold, 0u, __ATOMIC_RELEASE);
     __asm__ volatile("dsb sy; sev" ::: "memory");
+}
+
+/* Wait until no Amiga reset is in progress, then mark the PPC as running */
+static void PPC_EnterRunning(void)
+{
+    for (;;) {
+        while (__atomic_load_n(&g_ppc_hold, __ATOMIC_ACQUIRE)) {
+            __asm__ volatile("wfe");
+        }
+
+        __atomic_store_n(&g_ppc_run_state, PPC_RUNNING, __ATOMIC_SEQ_CST);
+
+        if (!__atomic_load_n(&g_ppc_hold, __ATOMIC_SEQ_CST)) {
+            return;
+        }
+
+        /* A reset has started in the meantime, step back */
+        __atomic_store_n(&g_ppc_run_state, PPC_PARKED, __ATOMIC_RELEASE);
+    }
 }
 
 extern "C" void StartupPPC()
@@ -482,7 +511,16 @@ extern "C" void StartupPPC()
     g_ppc_state = &ppc;
 
     for (;;) {
-        /* Init PPCState */
+        /*
+            Stop the decrementer before anything else, on the first boot and after every Amiga
+            reset. A timer left running from the previous run (or in an unknown state after an ARM
+            warm reset) fires as soon as ARM IRQs are unmasked below, before the new PPC kernel has
+            set up its decrementer, and can turn into an IRQ storm. The kernel's first mtdec
+            enables it again (CNTP_CTL_EL0 = 1).
+        */
+        __asm__ volatile("msr CNTP_CTL_EL0, xzr; isb" ::: "memory");
+
+        /* Init PPCState (this also drops an INT.DEC still latched from the previous run) */
         bzero(&ppc, sizeof(ppc));
         ppc.JIT_EPOCH = next_epoch;
 
@@ -518,6 +556,13 @@ extern "C" void StartupPPC()
             kprintf("[PPC] Restarting after Amiga reset...\n");
         }
 
+        /*
+            Not before a reset still in progress has ended. Ahead of the register setup, since the
+            display may have been set up again during the reset. A reset arriving from here on sets
+            INT.RESET, which the main loop handles at its first round.
+        */
+        PPC_EnterRunning();
+
         ppc.GPR[3] = BE32((uint32_t)(intptr_t)framebuffer);
         ppc.GPR[4] = BE32((uint32_t)fb_width);
         ppc.GPR[5] = BE32((uint32_t)fb_height);
@@ -546,12 +591,11 @@ extern "C" void StartupPPC()
         /* Enable external interrupts on ARM - it doesn't mean PPC will get them */
         __asm__ volatile("msr daifclr, #7");
 
-        __atomic_store_n(&g_ppc_running, 1u, __ATOMIC_RELEASE);
         Emu68::PPC::PPCMainLoop();
-        __atomic_store_n(&g_ppc_running, 0u, __ATOMIC_RELEASE);
 
-        /* Mask ARM IRQs while parked for Amiga warm reset */
+        /* Mask ARM IRQs and stop the decrementer while parked for Amiga warm reset */
         __asm__ volatile("msr daifset, #7");
+        __asm__ volatile("msr CNTP_CTL_EL0, xzr; isb" ::: "memory");
         next_epoch = ppc.JIT_EPOCH + 1ULL;
 
         Emu68::PPC::jit_ppc.reset();
@@ -560,12 +604,8 @@ extern "C" void StartupPPC()
             b.clear();
         }
 
-        __atomic_store_n(&g_ppc_paused, 1u, __ATOMIC_RELEASE);
-        __asm__ volatile("dsb sy; sev" ::: "memory");
-        while (!__atomic_load_n(&g_ppc_resume, __ATOMIC_ACQUIRE)) {
-            __asm__ volatile("wfe");
-        }
-        __atomic_store_n(&g_ppc_resume, 0u, __ATOMIC_RELEASE);
+        /* Parked: PauseForReset may return now. The next round waits in PPC_EnterRunning() */
+        __atomic_store_n(&g_ppc_run_state, PPC_PARKED, __ATOMIC_RELEASE);
     }
 }
 
