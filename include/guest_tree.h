@@ -19,7 +19,7 @@ extern "C" {
  * The firmware's device tree describes the machine as the ARM sees it. The m68k sees the devices where
  * Emu68 maps them. In the tree handed over to the m68k ("guest tree") the root address space is the m68k
  * one, so the "ranges" of a bus directly below the root has to list what is mapped, and where, and its
- * "dma-ranges" which part of the m68k memory a device on that bus reaches.
+ * "dma-ranges" which part of the m68k memory, and which of the mapped devices, a device on that bus reaches.
  *
  * The order of the calls at boot:
  *  1. The board maps its devices in platform_map_devices(), with guestTreeMapBridge() for the window of a PCIe bridge.
@@ -92,7 +92,7 @@ uint32_t guestTreeMapBridge(of_node_t* bridge, const struct BusRange* window, ui
 /**
  * Adds a child of "/reserved-memory" for a region of memory which Emu68 took out of "/memory". A driver finds it by
  * its "compatible". The region has to be mapped with its m68k address equal to the host physical one. Call it before
- * guestTreeSetMemory(), which counts the region as memory of the m68k when it cuts the "dma-ranges".
+ * guestTreeSetMemory(), which counts the region as memory of the m68k when it rewrites the "dma-ranges".
  *
  * @param name Name of the node, without the address
  * @param base Address of the region. Nothing happens if it is 0: Emu68 found no place for the region then
@@ -127,7 +127,8 @@ void guestTreeReservePins(const char* path, const struct PinRange* pins, uint32_
 /**
  * Makes the tree match the memory of the m68k: "/memory" lists the RAM which is mapped, and "/reserved-memory" loses
  * the nodes for memory the m68k does not see at the same address. The "dma-ranges" of the buses below the root are cut
- * to the span from the lowest to the highest address of that RAM and the regions of guestTreeAddReservedMemory().
+ * to the span from the lowest to the highest address of that RAM and the regions of guestTreeAddReservedMemory(). After
+ * that follow the parts which lead to devices mapped with mmu_map_device(), at their m68k addresses.
  *
  * Call it once, after everything is mapped, including what only the board maps, like the memory of the VideoCore on a
  * Pi 4.

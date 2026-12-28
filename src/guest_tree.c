@@ -58,10 +58,11 @@ static void setBusRanges(of_node_t* bus, const char* propname, const uint32_t* r
 }
 
 /*
- * Split one record of "ranges" into the parts which are mapped, and give each its m68k address. Where to cut follows
- * from the list of mmu_map_device(): the record gets one part for each block in the list which overlaps it, and the
- * part is the overlap of the two. The child address is the one the devices on the bus have in their "reg", so it has to
- * keep its distance from the start of the record. For example the firmware of the Pi 5 has one record for /soc:
+ * Split one record of "ranges" or "dma-ranges" into the parts which are mapped, and give each its m68k address. Where
+ * to cut follows from the list of mmu_map_device(): the record gets one part for each block in the list which overlaps
+ * it, and the part is the overlap of the two. The child address is the one used on the bus, in "ranges" the one the
+ * devices have in their "reg", so it has to keep its distance from the start of the record. For example the firmware of
+ * the Pi 5 has one record in the "ranges" of /soc:
  * child 0, parent 0x1000000000, size 2 GB. Two of the blocks in it become:
  *
  *   mapped block                                    part of the record
@@ -143,28 +144,39 @@ void guestTreeRewriteAllRanges(void)
 }
 
 /*
- * Cut the "dma-ranges" of one bus below the root to the memory the m68k has, from start to the address behind
- * its last byte: of every record that part stays whose parent address is inside.
+ * Rewrite the "dma-ranges" of one bus below the root to what its devices reach of the memory and the registers the m68k
+ * sees. The memory comes first, as some drivers read only the first record: of every record of the firmware that part
+ * stays which is between memory_start and memory_end, the address behind the last byte. The registers are those mapped
+ * with mmu_map_device(), at their m68k addresses. A DMA controller reaches them to feed another device, for example the
+ * HDMI audio.
  */
-static void cutDmaRanges(of_node_t* bus, uint64_t start, uint64_t end)
+static void rewriteDmaRanges(of_node_t* bus, uint64_t memory_start, uint64_t memory_end)
 {
     struct BusRanges stock;
-    uint32_t count = 0;
+    uint32_t memory_records = 0;
+    uint32_t register_records = 0;
 
     if (!dt_get_bus_ranges(bus, "dma-ranges", &stock)) {
         return;
     }
 
-    uint32_t* guest = tlsf_malloc(tlsf, (stock.count + 1) * stock.record_cells * sizeof(uint32_t));
+    // Find out how many records the registers need. For the memory it is at most one per record of the firmware
+    for (uint32_t i = 0; i < stock.count; i++) {
+        register_records += splitRecord(&stock, i, NULL);
+    }
+
+    // One more than needed, so that the size is never 0
+    uint32_t* guest = tlsf_malloc(tlsf, (stock.count + register_records + 1) * stock.record_cells * sizeof(uint32_t));
     uint32_t* out = guest;
 
+    // Write the records for the memory. Those for registers are left out here: their addresses are not in the memory
     for (uint32_t i = 0; i < stock.count; i++) {
         struct BusRange range = dt_read_bus_range(&stock, i);
 
         // The part of the record which is inside the memory
         const uint64_t range_end = range.parent + range.size;
-        const uint64_t part_start = range.parent > start ? range.parent : start;
-        const uint64_t part_end = range_end < end ? range_end : end;
+        const uint64_t part_start = range.parent > memory_start ? range.parent : memory_start;
+        const uint64_t part_end = range_end < memory_end ? range_end : memory_end;
 
         if (part_start < part_end) {
             // Cut off at the start, the child address moves as far as the parent address
@@ -172,20 +184,28 @@ static void cutDmaRanges(of_node_t* bus, uint64_t start, uint64_t end)
             range.parent = part_start;
             range.size = part_end - part_start;
             out = dt_write_bus_range(&stock, out, &range);
-            count++;
+            memory_records++;
         }
     }
 
-    setBusRanges(bus, "dma-ranges", guest, count, stock.record_cells);
+    // Write the records for the registers. Those for memory are left out here: no device is mapped at their addresses
+    for (uint32_t i = 0; i < stock.count; i++) {
+        const uint32_t written = splitRecord(&stock, i, out);
+
+        // The next records go behind the ones just written
+        out += written * stock.record_cells;
+    }
+
+    setBusRanges(bus, "dma-ranges", guest, memory_records + register_records, stock.record_cells);
     tlsf_free(tlsf, guest);
 }
 
-// Cut the "dma-ranges" of every bus below the root, see cutDmaRanges(). A bus further down needs no change: its records
-// lead to addresses of its parent bus, and from there the way to the memory is through the records cut here
-static void cutAllDmaRanges(uint64_t start, uint64_t end)
+// Rewrite the "dma-ranges" of every bus below the root, see rewriteDmaRanges(). A bus further down needs no change: its
+// records lead to addresses of its parent bus, and from there the way is through the records written here
+static void rewriteAllDmaRanges(uint64_t memory_start, uint64_t memory_end)
 {
     for (of_node_t* bus = dt_find_node("/")->on_children; bus; bus = bus->on_next) {
-        cutDmaRanges(bus, start, end);
+        rewriteDmaRanges(bus, memory_start, memory_end);
     }
 }
 
@@ -521,7 +541,7 @@ void guestTreeSetMemory(void)
     // This is the first step because it completes the span, which the last one needs
     writeMemoryNode();
     removeHiddenMemory();
-    cutAllDmaRanges(memory_span.start, memory_span.end);
+    rewriteAllDmaRanges(memory_span.start, memory_span.end);
 }
 
 // Tell the drivers that the tree describes the machine as the m68k sees it
