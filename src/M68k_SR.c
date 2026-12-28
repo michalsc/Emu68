@@ -918,7 +918,6 @@ uint8_t M68K_GetSRMask(uint16_t *insn_stream)
 #if EMU68_CCR_BREAK_AT_UNIT_END
     // Reduce CCR scanner depth at the end of translation unit
     // so that it does not exceed the JIT block
-    extern uint32_t insn_count;
     uint32_t var_EMU68_M68K_INSN_DEPTH = (__m68k_state->JIT_CONTROL >> JCCB_INSN_DEPTH) & JCCB_INSN_DEPTH_MASK;
     if (var_EMU68_M68K_INSN_DEPTH == 0)
         var_EMU68_M68K_INSN_DEPTH = JCCB_INSN_DEPTH_MASK + 1;
