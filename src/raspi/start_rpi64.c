@@ -1362,9 +1362,15 @@ static void resetDwc2()
 #define DMA_CS_ACTIVE           1
 #define DMA_CS_WAITING_WRITES   (1 << 6)
 #define DMA_CS_RESET            0x80000000
+#define DMA_CS_USED             0x107   // ACTIVE, END, INT, ERROR
+#define DMA_CONBLK_AD           0x04
+#define DMA_DEBUG               0x20
+#define DMA_DEBUG_ERRORS        7
+#define DMA_ENABLE              0xff0
 #define DMA4_CS_HALT            0x80000000
 
-// DMA: only the channels that the firmware leaves to the ARM side
+// DMA: only the channels that the firmware leaves to the ARM side, and only those which were used. A channel that is
+// switched off or was never set up has nothing to reset. Drivers look for such channels, they have to stay as they are
 static void resetDma()
 {
     of_node_t* node;
@@ -1379,7 +1385,11 @@ static void resetDma()
         for (int channel = 0; channel < channels; channel++) {
             const uintptr_t cs = base + DMA_CHANNEL_SIZE * channel + DMA_CS;
 
-            if (!(mask & (1 << channel))) {
+            if (!(mask & rd32le(base + DMA_ENABLE) & (1 << channel))) {
+                continue;
+            }
+
+            if (!(rd32le(cs) & DMA_CS_USED) && rd32le(cs + DMA_CONBLK_AD) == 0) {
                 continue;
             }
 
@@ -1389,7 +1399,11 @@ static void resetDma()
                 waitRegister(cs, DMA_CS_WAITING_WRITES, 0, "DMA");
             }
 
+            // The reset does not clear the address of the control block and the errors
             wr32le(cs, DMA_CS_RESET);
+            waitRegister(cs, DMA_CS_RESET, 0, "DMA reset");
+            wr32le(cs + DMA_CONBLK_AD, 0);
+            wr32le(cs + DMA_DEBUG, DMA_DEBUG_ERRORS);
         }
 
         kprintf("[RESET] DMA at %08x, channels %04x\n", (uint32_t)base, mask);
