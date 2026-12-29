@@ -551,6 +551,15 @@ static const uint8_t IntTable[32] = {
     [31]= 0b0111111,
 };
 
+/* Round the result of FSxxx instructions to single precision, the register keeps it as double */
+static void FPU_RoundToSingle(struct TranslatorContext *ctx, uint8_t reg)
+{
+    EMIT(ctx, 
+        fcvtsd(reg, reg),
+        fcvtds(reg, reg)
+    );
+}
+
 /* Allocates FPU register and fetches data according to the R/M field of the FPU opcode */
 void FPU_FetchData(struct TranslatorContext *ctx, uint8_t *reg, uint16_t opcode,
         uint16_t opcode2, uint8_t *ext_count, uint8_t single)
@@ -2136,12 +2145,13 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 precision = 4;
         }
 
-        (void)precision;
-
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegisterForWrite(ctx, fp_dst);
 
         EMIT(ctx, fabsd(fp_dst, fp_src));
+
+        if (precision == 4)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_FreeFPURegister(ctx, fp_src);
 
@@ -2170,12 +2180,13 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 precision = 4;
         }
 
-        (void)precision;
-
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegister(ctx, fp_dst);
 
         EMIT(ctx, faddd(fp_dst, fp_dst, fp_src));
+
+        if (precision == 4)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_SetDirtyFPURegister(ctx, fp_dst);
 
@@ -2795,6 +2806,10 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         fp_dst = RA_MapFPURegister(ctx, fp_dst);
 
         EMIT(ctx, fdivd(fp_dst, fp_dst, fp_src));
+
+        /* FSDIV */
+        if ((opcode2 & 0x44) == 0x40)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_SetDirtyFPURegister(ctx, fp_dst);
 
@@ -3947,14 +3962,9 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
             FPU_FetchData(ctx, &fp_dst, opcode, opcode2, &ext_count, 0);
         }
 
+        // FSMOVE (Needed by e.g. https://www.pouet.net/prod.php?which=74668)
         if (precision == 4)
-        {
-            // FSMOVE (Needed by e.g. https://www.pouet.net/prod.php?which=74668)
-            EMIT(ctx, 
-                fcvtsd(fp_dst, fp_dst),
-                fcvtds(fp_dst, fp_dst)
-            );
-        }
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_FreeFPURegister(ctx, fp_src);
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
@@ -4373,12 +4383,13 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 precision = 4;
         }
 
-        (void)precision;
-
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegister(ctx, fp_dst);
 
         EMIT(ctx, fmuld(fp_dst, fp_dst, fp_src));
+
+        if (precision == 4)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_SetDirtyFPURegister(ctx, fp_dst);
 
@@ -4439,12 +4450,13 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 precision = 4;
         }
 
-        (void)precision;
-
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegisterForWrite(ctx, fp_dst);
 
         EMIT(ctx, fnegd(fp_dst, fp_src));
+
+        if (precision == 4)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_FreeFPURegister(ctx, fp_src);
 
@@ -4708,12 +4720,13 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 precision = 4;
         }
 
-        (void)precision;
-
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegisterForWrite(ctx, fp_dst);
 
         EMIT(ctx, fsqrtd(fp_dst, fp_src));
+
+        if (precision == 4)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_FreeFPURegister(ctx, fp_src);
 
@@ -4742,12 +4755,13 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
                 precision = 4;
         }
 
-        (void)precision;
-
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegister(ctx, fp_dst);
 
         EMIT(ctx, fsubd(fp_dst, fp_dst, fp_src));
+
+        if (precision == 4)
+            FPU_RoundToSingle(ctx, fp_dst);
 
         RA_SetDirtyFPURegister(ctx, fp_dst);
 
