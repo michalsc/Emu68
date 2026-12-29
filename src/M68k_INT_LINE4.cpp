@@ -22,6 +22,7 @@ register uint64_t (*ARMCode)() __asm__("x12");
 extern "C" {
 
 void do_reset();
+void check_cacr();
 
 }
 
@@ -462,7 +463,10 @@ void MOVEC(uint32_t opcode)
             switch (cr) {
                 case 0x000: ctx->SFC = dn & 7;                      break;
                 case 0x001: ctx->DFC = dn & 7;                      break;
-                case 0x002: CACR = dn & 0x80008000; ARMCode = 0;    break;
+                case 0x002: CACR = dn & 0x80008000;
+                            /* JIT units have to be freed if the instruction cache is switched off */
+                            safeCall([]() { check_cacr(); });
+                            ARMCode = 0;                            break;
                 case 0x003: ctx->TCR = (dn & 0xc000);               break;
                 case 0x004: ctx->ITT0 = dn & ~0x1c9b;               break;
                 case 0x005: ctx->ITT1 = dn & ~0x1c9b;               break;
