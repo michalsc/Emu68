@@ -59,13 +59,15 @@
 
 #include "libm.h"
 
+/* Let the active rounding mode determine the result of tiny*tiny. */
+static const volatile double tiny = 1.0e-300;
+
 static const double
 bp[]   = {1.0, 1.5,},
 dp_h[] = { 0.0, 5.84962487220764160156e-01,}, /* 0x3FE2B803, 0x40000000 */
 dp_l[] = { 0.0, 1.35003920212974897128e-08,}, /* 0x3E4CFDEB, 0x43CFD006 */
 two53  =  9007199254740992.0, /* 0x43400000, 0x00000000 */
 huge   =  1.0e300,
-tiny   =  1.0e-300,
 /* poly coefs for (3/2)*(log(x)-2s-2/3*s**3 */
 L1 =  5.99999999999994648725e-01, /* 0x3FE33333, 0x33333303 */
 L2 =  4.28571428578550184252e-01, /* 0x3FDB6DB6, 0xDB6FABFF */
