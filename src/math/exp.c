@@ -98,10 +98,10 @@ double exp(double x)
 			return x;
 		}
 		if (x < -708.39641853226410622) {
-			/* underflow if x!=-inf */
-			FORCE_EVAL((float)(-0x1p-149/x));
+			/* Round positive underflow in the current mode, preserving exp(-inf) = 0. */
 			if (x < -745.13321910194110842)
-				return 0;
+				return -0x1p-1074/x;
+			FORCE_EVAL((float)(-0x1p-149/x));
 		}
 	}
 

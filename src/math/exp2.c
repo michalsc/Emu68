@@ -346,11 +346,11 @@ double exp2(double x)
 		if (ix >= 0x7ff00000)  /* -inf or -nan */
 			return -1/x;
 		if (u.i>>63) {  /* x <= -1022 */
-			/* underflow */
-			if (x <= -1075 || x - 0x1p52 + 0x1p52 != x)
-				FORCE_EVAL((float)(-0x1p-149/x));
+			/* Round positive underflow in the current mode. */
 			if (x <= -1075)
-				return 0;
+				return -0x1p-1074/x;
+			if (x - 0x1p52 + 0x1p52 != x)
+				FORCE_EVAL((float)(-0x1p-149/x));
 		}
 	} else if (ix < 0x3c900000) {  /* |x| < 0x1p-54 */
 		return 1.0 + x;
