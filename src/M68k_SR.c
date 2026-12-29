@@ -804,6 +804,28 @@ int M68K_GetLineFLength(uint16_t *insn_stream)
     else
     {
         length = 2;
+
+        /* The remaining arithmetic operations can also have an EA source.
+           Format 7 selects the constant ROM, not an immediate operand. */
+        if ((opcode & 0xffc0) == 0xf200 && (opcode2 & 0xe000) == 0x4000 &&
+            (opcode2 & 0x1c00) != 0x1c00)
+        {
+            static const uint8_t words[] = { 2, 2, 6, 6, 1, 4, 1 };
+
+            switch (opcode2 & 0x7f)
+            {
+                case 0x02: case 0x09: case 0x0d: case 0x19: /* FSINH, FTANH, FATANH, FCOSH */
+                case 0x0a: case 0x0c: case 0x0f: case 0x1c: /* FATAN, FASIN, FTAN, FACOS */
+                case 0x08: case 0x10: case 0x11: case 0x12: /* FETOXM1, FETOX, FTWOTOX, FTENTOX */
+                case 0x1e: case 0x1f: case 0x26:            /* FGETEXP, FGETMAN, FSCALE */
+                case 0x21: case 0x25:                       /* FMOD, FREM */
+                case 0x30: case 0x31: case 0x32: case 0x33: /* FSINCOS */
+                case 0x34: case 0x35: case 0x36: case 0x37:
+                    need_ea = 1;
+                    opsize = words[(opcode2 >> 10) & 7];
+                    break;
+            }
+        }
     }
 
 
