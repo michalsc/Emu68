@@ -2945,7 +2945,10 @@ static inline uint32_t EMIT_BFxxx_II(struct TranslatorContext *ctx, uint8_t base
                     if (op == OP_EXTU) {
                         EMIT(ctx, lsr64(data, test_reg, 64 - width));
                     } else {
-                        EMIT(ctx, asr64(data, test_reg, 64 - width));
+                        EMIT(ctx,
+                            asr64(test_reg, test_reg, 64 - width),
+                            mov_reg(data, test_reg)
+                        );
                     }
                 }
                 break;
@@ -3126,7 +3129,10 @@ static inline uint32_t EMIT_BFxxx_IR(struct TranslatorContext *ctx, uint8_t base
                         add_immed(width_reg, width_reg, 64)
                     );
                     if (op == OP_EXTS) {
-                        EMIT(ctx, asrv64(data, test_reg, width_reg));
+                        EMIT(ctx,
+                            asrv64(test_reg, test_reg, width_reg),
+                            mov_reg(data, test_reg)
+                        );
                     } else {
                         EMIT(ctx, lsrv64(data, test_reg, width_reg));
                     }
@@ -3802,7 +3808,10 @@ static inline uint32_t EMIT_BFxxx_RI(struct TranslatorContext *ctx, uint8_t base
                         if (op == OP_EXTU) {
                             EMIT(ctx, lsr64(data, testreg, 64 - width));
                         } else {
-                            EMIT(ctx, asr64(data, testreg, 64 - width));
+                            EMIT(ctx,
+                                asr64(testreg, testreg, 64 - width),
+                                mov_reg(data, testreg)
+                            );
                         }
 
                         RA_FreeARMRegister(ctx, testreg);
@@ -4009,7 +4018,10 @@ static inline uint32_t EMIT_BFxxx_RR(struct TranslatorContext *ctx, uint8_t base
                         add_immed(width_reg, width_reg, 64)
                     );
                     if (op == OP_EXTS) {
-                        EMIT(ctx, asrv64(data, test_reg, width_reg));
+                        EMIT(ctx,
+                            asrv64(test_reg, test_reg, width_reg),
+                            mov_reg(data, test_reg)
+                        );
                     } else {
                         EMIT(ctx, lsrv64(data, test_reg, width_reg));
                     }
