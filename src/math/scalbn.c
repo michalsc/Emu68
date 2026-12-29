@@ -15,11 +15,13 @@ double scalbn(double x, int n)
 				n = 1023;
 		}
 	} else if (n < -1022) {
-		y *= 0x1p-1022;
-		n += 1022;
+		/* Leave at least 53 bits of scaling for the final multiplication
+		   so that a subnormal result is rounded only once (969 = 1022 - 53). */
+		y *= 0x1p-969;
+		n += 969;
 		if (n < -1022) {
-			y *= 0x1p-1022;
-			n += 1022;
+			y *= 0x1p-969;
+			n += 969;
 			if (n < -1022)
 				n = -1022;
 		}
