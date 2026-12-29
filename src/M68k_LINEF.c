@@ -160,8 +160,26 @@ double PackedToDouble(packed_t value)
         integer = integer * 10 + (value.c[i] & 0x0f);
     }
 
-    ret = (double)(value.c[3] & 0x0f) + (double)integer / 1e16;
     exp = 100 * (value.c[0] & 0x0f) + 10 * (value.c[1] >> 4) + (value.c[1] & 0x0f);
+
+    /* Keep integral packed values exact until the conversion to double.
+       For instance, rounding 1.15 before scaling by 100 makes FINTRZ return 114. */
+    if (!(value.c[0] & 0x40) && exp > 0 && exp <= 16)
+    {
+        uint64_t digits = (value.c[3] & 0x0f) * 10000000000000000ULL + integer;
+        uint64_t scale = 1;
+
+        for (int i = exp; i < 16; i++)
+            scale *= 10;
+
+        if (digits && digits % scale == 0)
+        {
+            int64_t n = digits / scale;
+            return (double)((value.c[0] & 0x80) ? -n : n);
+        }
+    }
+
+    ret = (double)(value.c[3] & 0x0f) + (double)integer / 1e16;
 
     if (value.c[0] & 0x80)
         ret = -ret;
