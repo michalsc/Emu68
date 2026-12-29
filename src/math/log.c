@@ -94,7 +94,7 @@ double log(double x)
 		u.f = x;
 		hx = u.i>>32;
 	} else if (hx >= 0x7ff00000) {
-		return x;
+		return x + x;
 	} else if (hx == 0x3ff00000 && u.i<<32 == 0)
 		return 0;
 
