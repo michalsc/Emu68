@@ -128,7 +128,7 @@ double expm1(double x)
 	/* filter out huge and non-finite argument */
 	if (hx >= 0x4043687A) {  /* if |x|>=56*ln2 */
 		if (isnan(x))
-			return x;
+			return x + x;
 		if (sign)
 			return -1;
 		if (x > o_threshold) {
