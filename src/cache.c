@@ -431,12 +431,12 @@ uint64_t cache_read_64(enum CacheType type, uint32_t address)
     return data;
 }
 
-uint32_t cache_read_32(enum CacheType type, uint32_t address)
+/*
+    Read by physical address. The PowerPC translator has to use this one: it runs on another core, is not
+    subject to the 68040 MMU and must not look at mmu040_jit_fetch, which is set while the M68k translator works.
+*/
+uint32_t cache_read_32_phys(enum CacheType type, uint32_t address)
 {
-    /* JIT translator with 68040 MMU active reads logical addresses */
-    if (unlikely(mmu040_jit_fetch))
-        return ((uint32_t)mmu040_jit_read16(address) << 16) | mmu040_jit_read16(address + 2);
-
     struct Cache *cache = (type == ICACHE) ? IC : DC;
     const uint32_t tag = GET_TAG(address);
     const uint32_t set = GET_SET(address);
@@ -525,6 +525,15 @@ uint32_t cache_read_32(enum CacheType type, uint32_t address)
     D(kprintf("[CACHE]   => %08x\n", data));
 
     return data;
+}
+
+uint32_t cache_read_32(enum CacheType type, uint32_t address)
+{
+    /* JIT translator with 68040 MMU active reads logical addresses */
+    if (unlikely(mmu040_jit_fetch))
+        return ((uint32_t)mmu040_jit_read16(address) << 16) | mmu040_jit_read16(address + 2);
+
+    return cache_read_32_phys(type, address);
 }
 
 uint16_t cache_read_16(enum CacheType type, uint32_t address)

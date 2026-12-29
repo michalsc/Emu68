@@ -96,7 +96,7 @@ int addis(PPCTranslatorContext* tc, uint32_t opcode)
         GPR arm_rd = tc->mapGPRForWrite(rd);
         
         /* If next opcode is ori or addi to the same register, then it is a load immediate */
-        uint32_t opcode2 = cache_read_32(ICACHE, (uint32_t)(uintptr_t)(tc->getPC() + 1));
+        uint32_t opcode2 = cache_read_32_phys(ICACHE, (uint32_t)(uintptr_t)(tc->getPC() + 1));
         uint32_t expected = (rd << 21) | (rd << 16);
         /* Check if ori or addi */
         if ((opcode2 & 0xffff0000) == (expected | (24 << 26)) ||     // This is ori
