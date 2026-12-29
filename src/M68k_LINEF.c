@@ -2452,8 +2452,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FADD */
@@ -2489,8 +2488,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /*
@@ -3112,8 +3110,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FSGLDIV */
@@ -3142,8 +3139,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FSINCOS */
@@ -3193,8 +3189,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst_sin));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst_sin);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3219,8 +3214,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FGETEXP */
@@ -3268,8 +3262,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FGETMAN */
@@ -3318,8 +3311,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FINTRZ */
@@ -3342,8 +3334,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FSCALE */
@@ -3448,8 +3439,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FLOGN */
@@ -3496,8 +3486,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3558,8 +3547,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 
         if (FPSR_Update_Needed(ctx->tc_M68kCodePtr, 0))
         {
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3608,8 +3596,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3658,8 +3645,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3708,8 +3694,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3758,8 +3743,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3808,8 +3792,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3858,8 +3841,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3908,8 +3890,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -3958,8 +3939,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4008,8 +3988,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4058,8 +4037,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4108,8 +4086,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4158,8 +4135,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4208,8 +4184,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4258,8 +4233,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4308,8 +4282,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -4354,8 +4327,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FMOVE to MEM */
@@ -4789,8 +4761,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FSGLMUL */
@@ -4819,8 +4790,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FNEG */
@@ -4854,8 +4824,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FTST */
@@ -5122,8 +5091,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FSUB */
@@ -5159,8 +5127,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
     }
     /* FSIN */
@@ -5207,8 +5174,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
@@ -5257,8 +5223,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
 
-            EMIT(ctx, fcmpzd(fp_dst));
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_dst);
         }
 
         EMIT(ctx, INSN_TO_LE(0xfffffff0));
