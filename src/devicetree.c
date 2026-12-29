@@ -456,3 +456,116 @@ void dt_dump_tree()
 
     dt_dump_node(root, 0);
 }
+
+/*
+    Flatten the tree as it is now. The blob the firmware gave (dt_fdt_base()) knows nothing of the nodes and properties
+    added since it was parsed, nor of the values that were replaced rather than changed in place.
+    Returns a block of tlsf memory, its length in *size. If watch is a property of the tree, *watch_offset is the
+    offset of its value in the block.
+*/
+struct flat {
+    uint32_t *data;
+    uint32_t data_len;
+    uint32_t data_room;
+    char *strings;
+    uint32_t strings_len;
+    of_property_t *watch;
+    uint32_t watch_word;
+};
+
+static void flat_words(struct flat *f, const uint32_t *words, uint32_t count)
+{
+    if (f->data_len + count > f->data_room) {
+        f->data_room = f->data_len + count + 1024;
+        f->data = tlsf_realloc(tlsf, f->data, sizeof(uint32_t) * f->data_room);
+    }
+
+    while (count--)
+        f->data[f->data_len++] = *words++;
+}
+
+static void flat_word(struct flat *f, uint32_t word)
+{
+    flat_words(f, &word, 1);
+}
+
+static uint32_t flat_string(struct flat *f, const char *str)
+{
+    uint32_t idx = 0;
+    uint32_t len = strlen(str) + 1;
+
+    while (idx < f->strings_len) {
+        if (strcmp(str, &f->strings[idx]) == 0)
+            return idx;
+        idx += strlen(&f->strings[idx]) + 1;
+    }
+
+    f->strings = tlsf_realloc(tlsf, f->strings, f->strings_len + len);
+    memcpy(&f->strings[f->strings_len], str, len);
+    f->strings_len += len;
+
+    return idx;
+}
+
+static void flat_node(struct flat *f, of_node_t *node)
+{
+    flat_word(f, BE32(FDT_BEGIN_NODE));
+    flat_words(f, (const uint32_t *)node->on_name, (strlen(node->on_name) + 4) >> 2);
+
+    for (of_property_t *prop = node->on_properties; prop; prop = prop->op_next) {
+        flat_word(f, BE32(FDT_PROP));
+        flat_word(f, BE32(prop->op_length));
+        flat_word(f, BE32(flat_string(f, prop->op_name)));
+        if (prop == f->watch)
+            f->watch_word = f->data_len;
+        flat_words(f, (const uint32_t *)prop->op_value, (prop->op_length + 3) >> 2);
+    }
+
+    for (of_node_t *child = node->on_children; child; child = child->on_next)
+        flat_node(f, child);
+
+    flat_word(f, BE32(FDT_END_NODE));
+}
+
+void *dt_flatten(uint32_t *size, of_property_t *watch, uint32_t *watch_offset)
+{
+    struct flat f = { NULL, 0, 0, NULL, 0, watch, 0 };
+    struct fdt_header *fdt;
+    uint32_t struct_size, total;
+    const uint32_t off_struct = sizeof(struct fdt_header) + sizeof(struct fdt_reserve_entry);
+
+    if (root == NULL)
+        return NULL;
+
+    flat_node(&f, root);
+    flat_word(&f, BE32(FDT_END));
+
+    struct_size = f.data_len * sizeof(uint32_t);
+    total = off_struct + struct_size + f.strings_len;
+
+    fdt = tlsf_malloc(tlsf, (total + 3) & ~3);
+    if (fdt != NULL) {
+        memset(fdt, 0, off_struct);
+        fdt->magic = BE32(FDT_MAGIC);
+        fdt->totalsize = BE32(total);
+        fdt->off_dt_struct = BE32(off_struct);
+        fdt->off_dt_strings = BE32(off_struct + struct_size);
+        fdt->off_mem_rsvmap = BE32(sizeof(struct fdt_header));
+        fdt->version = BE32(17);
+        fdt->last_comp_version = BE32(16);
+        fdt->size_dt_strings = BE32(f.strings_len);
+        fdt->size_dt_struct = BE32(struct_size);
+        memcpy((uint8_t *)fdt + off_struct, f.data, struct_size);
+        memcpy((uint8_t *)fdt + off_struct + struct_size, f.strings, f.strings_len);
+
+        if (size)
+            *size = total;
+        if (watch_offset)
+            *watch_offset = off_struct + f.watch_word * sizeof(uint32_t);
+    }
+
+    tlsf_free(tlsf, f.data);
+    tlsf_free(tlsf, f.strings);
+
+    return fdt;
+}
