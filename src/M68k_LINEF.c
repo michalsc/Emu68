@@ -3106,12 +3106,29 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegisterForWrite(ctx, fp_dst);
 
-        EMIT(ctx, 
+        EMIT(ctx,
             mov_simd_to_reg(tmp, fp_src, TS_D, 0),
-            ror64(tmp, tmp, 52),
-            and_immed(tmp, tmp, 11, 0),
+            ubfx64(tmp, tmp, 52, 11),
+            cbz(tmp, 6),
+            cmp_immed(tmp, 0x7ff),
+            b_cc(A64_CC_EQ, 13),
             sub_immed(tmp, tmp, 0x3ff),
-            scvtf_32toD(fp_dst, tmp)
+            scvtf_32toD(fp_dst, tmp),
+            b(11),
+
+            /* A subnormal with its top bit at n has exponent n - 1074. */
+            mov_simd_to_reg(tmp, fp_src, TS_D, 0),
+            ands64_immed(tmp, tmp, 63, 0, 1),
+            b_cc(A64_CC_EQ, 5),
+            clz64(tmp, tmp),
+            add_immed(tmp, tmp, 1074 - 63),
+            neg_reg(tmp, tmp, LSL, 0),
+            b(-8),
+
+            /* Preserve signed zero. Infinity and NaN give NaN. */
+            fcpyd(fp_dst, fp_src),
+            b(2),
+            fsubd(fp_dst, fp_src, fp_src)
         );
 
         RA_FreeFPURegister(ctx, fp_src);
@@ -3138,13 +3155,32 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
         fp_dst = RA_MapFPURegisterForWrite(ctx, fp_dst);
 
-        EMIT(ctx, 
+        uint8_t exp = RA_AllocARMRegister(ctx);
+
+        EMIT(ctx,
             mov_simd_to_reg(tmp, fp_src, TS_D, 0),
+            ubfx64(exp, tmp, 52, 11),
+            cbz(exp, 7),
+            cmp_immed(exp, 0x7ff),
+            b_cc(A64_CC_EQ, 12),
             bic64_immed(tmp, tmp, 11, 12, 1),
             orr64_immed(tmp, tmp, 10, 12, 1),
-            mov_reg_to_simd(fp_dst, TS_D, 0, tmp)
+            mov_reg_to_simd(fp_dst, TS_D, 0, tmp),
+            b(9),
+
+            /* Preserve zero or normalize a subnormal without changing its sign. */
+            lsl64(exp, tmp, 1),
+            cbz_64(exp, -3),
+            clz64(exp, exp),
+            sub_immed(exp, exp, 10),
+            lslv64(exp, tmp, exp),
+            bfxil64(tmp, exp, 0, 52),
+            b(-10),
+
+            fsubd(fp_dst, fp_src, fp_src)
         );
 
+        RA_FreeARMRegister(ctx, exp);
         RA_FreeFPURegister(ctx, fp_src);
         RA_FreeARMRegister(ctx, tmp);
 
