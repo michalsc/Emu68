@@ -974,6 +974,7 @@ bool FMOVE_to_EA(uint32_t opcode, uint32_t opcode2)
     uint8_t reg = opcode & 7;
     uint8_t format = (opcode2 >> 10) & 7;
     int k;
+    packed_t packed;
     union {
         uint64_t u64;
         double d;
@@ -1011,7 +1012,8 @@ bool FMOVE_to_EA(uint32_t opcode, uint32_t opcode2)
                 break;
             case 3:
                 k = opcode2 & 0x7f;
-                *(packed_t*)(uintptr_t)getEA<uint32_t[3]>(mode, reg) = DoubleToPacked(value, k);
+                safeCall([&]() { packed = DoubleToPacked(value, k); });
+                *(packed_t*)(uintptr_t)getEA<uint32_t[3]>(mode, reg) = packed;
                 break;
             case 4: 
                 *(int16_t*)(uintptr_t)getEA<uint16_t>(mode, reg) = convertToInt<int16_t>(value);
@@ -1024,7 +1026,8 @@ bool FMOVE_to_EA(uint32_t opcode, uint32_t opcode2)
                 break;
             case 7: 
                 k = getD<uint8_t>((opcode2 >> 4) & 7); 
-                *(packed_t*)(uintptr_t)getEA<uint32_t[3]>(mode, reg) = DoubleToPacked(value, k);
+                safeCall([&]() { packed = DoubleToPacked(value, k); });
+                *(packed_t*)(uintptr_t)getEA<uint32_t[3]>(mode, reg) = packed;
                 break;
         }
     }
