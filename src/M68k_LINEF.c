@@ -168,6 +168,10 @@ double PackedToDouble(packed_t value)
     if (value.c[0] & 0x40)
         exp = -exp;
 
+    /* Zero stays zero. With a large exponent it would be multiplied by infinity */
+    if (ret == 0.0)
+        return ret;
+
     ret = ret * exp10(exp);
 
     return ret;
