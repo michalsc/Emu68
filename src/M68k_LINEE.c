@@ -4881,13 +4881,14 @@ static uint32_t EMIT_BFFFO_reg(struct TranslatorContext *ctx, uint16_t opcode)
         }
         else
         {
-            EMIT(ctx, clz(dest, src));
+            /* Test the field before CLZ can overwrite the source register. */
             if (update_mask)
             {
                 uint8_t cc = RA_ModifyCC(ctx);
                 EMIT(ctx, cmn_reg(31, src, LSL, 0));
                 EMIT_GetNZ00(ctx, cc, &update_mask);
             }
+            EMIT(ctx, clz(dest, src));
         }
     }
 
