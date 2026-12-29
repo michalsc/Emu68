@@ -843,8 +843,8 @@ void make_emu68_node()
     /* Verify the unicam buffer has necessary size */
     if ((e = dt_find_node("/emu68/unicam")) != NULL)
     {
-        /* If /emu68/unicam node exists, it also created unicam-mem property in /emu68 */
-        uint32_t *reg = dt_find_property(dt_find_node("/emu68"), "unicam-mem")->op_value;
+        /* unicam-mem in /emu68 comes from the overlay too, but older unicam.dtbo files do not have it */
+        of_property_t *mem = dt_find_property(dt_find_node("/emu68"), "unicam-mem");
         of_property_t *sz = dt_find_property(e, "size");
         of_property_t *bp = dt_find_property(e, "bpp");
         uint32_t bpp = *(uint32_t *)bp->op_value;
@@ -859,8 +859,13 @@ void make_emu68_node()
         necessary_size = (necessary_size + 2 * 1024 * 1024 - 1) & ~(2 * 1024 * 1024 - 1);
 
         /* The reg[0] is the base address, reg[1] is the size */
-        if (reg[1] < necessary_size)
-            reg[1] = necessary_size;
+        if (mem != NULL)
+        {
+            uint32_t *reg = mem->op_value;
+
+            if (reg[1] < necessary_size)
+                reg[1] = necessary_size;
+        }
     }
 }
 
