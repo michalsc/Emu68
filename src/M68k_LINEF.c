@@ -2320,6 +2320,37 @@ void __attribute__((used)) __trampoline_icache_invalidate(void)
     __asm__ volatile(".globl trampoline_icache_invalidate\ntrampoline_icache_invalidate: bl invalidate_instruction_cache\n\tbr x0");
 }
 
+static void emitFPUResultFlags(struct TranslatorContext *ctx, uint8_t fpsr, uint8_t fp_src)
+{
+    uint8_t value = RA_AllocARMRegister(ctx);
+    uint8_t flags = RA_AllocARMRegister(ctx);
+
+    host_flags = 0;
+
+    /* Shift the sign into carry and test the magnitude for zero. */
+    EMIT(ctx,
+        mov_simd_to_reg(value, fp_src, TS_D, 0),
+        adds64_reg(value, value, value, LSL, 0),
+        cset(flags, A64_CC_CS),
+        lsl(flags, flags, 1),
+        cinc(flags, flags, A64_CC_EQ),
+        bfi(fpsr, flags, FPSRB_Z, 2)
+    );
+
+    /* Magnitudes above infinity are NaNs. Encode I:NAN as 2 for
+       infinity, 1 for NaN and 0 for finite operands. */
+    EMIT(ctx,
+        mov64_immed_u16(flags, 0xffe0, 3),
+        cmp64_reg(value, flags, LSL, 0),
+        cset(flags, A64_CC_CS),
+        cinc(flags, flags, A64_CC_EQ),
+        bfi(fpsr, flags, FPSRB_NAN, 2)
+    );
+
+    RA_FreeARMRegister(ctx, flags);
+    RA_FreeARMRegister(ctx, value);
+}
+
 uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 {
     uint16_t opcode = cache_read_16(ICACHE, (uintptr_t)&ctx->tc_M68kCodePtr[0]);
@@ -4834,18 +4865,16 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 
         FPU_FetchData(ctx, &fp_src, opcode, opcode2, &ext_count, 0);
 
-        EMIT(ctx, fcmpzd(fp_src));
-
-        RA_FreeFPURegister(ctx, fp_src);
-
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
         ctx->tc_M68kCodePtr += ext_count;
 
         if (FPSR_Update_Needed(ctx->tc_M68kCodePtr, 0))
         {
             uint8_t fpsr = RA_ModifyFPSR(ctx);
-            EMIT_GetFPUFlags(ctx, fpsr);
+            emitFPUResultFlags(ctx, fpsr, fp_src);
         }
+
+        RA_FreeFPURegister(ctx, fp_src);
     }
     /*
         FTRAPcc. Its encoding is FScc with the EA field 111:010/011/100, which is not a valid
