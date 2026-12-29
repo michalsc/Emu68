@@ -93,7 +93,7 @@ double log1p(double x)
 			f = x;
 		}
 	} else if (hx >= 0x7ff00000)
-		return x;
+		return x + x;
 	if (k) {
 		u.f = 1 + x;
 		hu = u.i>>32;
