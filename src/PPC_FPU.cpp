@@ -489,6 +489,7 @@ int fcmpu(PPCTranslatorContext *tc, uint32_t opcode)
     FPR reg_rb = tc->mapFPRForRead(rb);
     FPR reg_ra = tc->mapFPRForRead(ra);
     GPR reg_cr = tc->mapGPRForReadAndWrite(CRn);
+    GPR reg_fpscr = tc->mapGPRForReadAndWrite(FPSCRn);
     GPR tmp = GPR::allocate();
     GPR val = GPR::allocate();
 
@@ -501,6 +502,7 @@ int fcmpu(PPCTranslatorContext *tc, uint32_t opcode)
         csel(tmp, val, tmp, A64_CC_GT),             // GT
         mov_immed_u16(val, 2, 0),
         csel(tmp, val, tmp, A64_CC_EQ),             // EQ
+        bfi(reg_fpscr, tmp, 12, 4),                // FPCC
         bfi(reg_cr, tmp, 4 * (7 - crn), 4)
     });
 
