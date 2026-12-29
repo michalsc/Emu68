@@ -32,7 +32,10 @@ double sinh(double x)
 		return h*(t + t/(t+1));
 	}
 
-	/* |x| > log(DBL_MAX) or nan */
+	if (isnan(x))
+		return x + x;
+
+	/* |x| > log(DBL_MAX) */
 	/* note: the result is stored to handle overflow */
 	t = 2*h*__expo2(absx);
 	return t;
