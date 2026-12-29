@@ -94,6 +94,11 @@ typedef union
 double PackedToDouble(packed_t value);
 packed_t DoubleToPacked(double value, int k);
 
+struct rq;
+struct rq FPU_FREM(double dst, double src);
+struct rq FPU_FMOD(double dst, double src);
+double FPU_FSCALE(double value, double scale);
+
 uint64_t Load96bit(uintptr_t __ignore, uintptr_t base);
 void Store96bit(uint64_t value, uintptr_t base);
 
