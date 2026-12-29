@@ -142,6 +142,18 @@ double PackedToDouble(packed_t value)
     int exp = 0;
     uint64_t integer = 0;
 
+    /* Packed infinities and NaNs have the same representation as extended ones. */
+    if ((value.c[0] & 0x7f) == 0x7f && value.c[1] == 0xff)
+    {
+        union {
+            uint64_t u64;
+            double d;
+        } u;
+
+        u.u64 = Load96bit(0, (uintptr_t)&value);
+        return u.d;
+    }
+
     for (int i=4; i < 12; i++)
     {
         integer = integer * 10 + (value.c[i] >> 4);
