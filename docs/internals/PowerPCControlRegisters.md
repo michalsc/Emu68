@@ -17,23 +17,23 @@ The PowerPC side of Emu68 exposes its control and status registers as special pu
 | ``CNTFRQ``     | ``904`` | RO   | User       | LONG | Frequency in Hz of time base and decrementer              |
 | ``IDLELO``     | ``905`` | RO   | User       | LONG | Time spent waiting, lower 32 bits                         |
 | ``IDLEHI``     | ``906`` | RO   | User       | LONG | Time spent waiting, higher 32 bits                        |
-| ``JITSIZE``    | ``916`` | RO   | Supervisor | LONG | Total size of PowerPC JIT cache in bytes                  |
-| ``JITFREE``    | ``917`` | RO   | Supervisor | LONG | Number of bytes free in the PowerPC JIT cache             |
-| ``JITCMISS``   | ``918`` | RO   | Supervisor | LONG | Number of PowerPC JIT cache misses                        |
-| ``JITCOUNT``   | ``919`` | RO   | Supervisor | LONG | Number of PowerPC JIT units in the cache                  |
+| ``JITSIZE``    | ``916`` | RO   | User       | LONG | Total size of PowerPC JIT cache in bytes                  |
+| ``JITFREE``    | ``917`` | RO   | User       | LONG | Number of bytes free in the PowerPC JIT cache             |
+| ``JITCMISS``   | ``918`` | RO   | User       | LONG | Number of PowerPC JIT cache misses                        |
+| ``JITCOUNT``   | ``919`` | RO   | User       | LONG | Number of PowerPC JIT units in the cache                  |
 | ``JITCTRL``    | ``920`` | RW   | Supervisor | LONG | JIT control register                                      |
 | ``JITCTRL2``   | ``921`` | RW   | Supervisor | LONG | JIT control register 2, interrupt request to M68k         |
 | ``BASE``       | ``944`` | RW   | Supervisor | LONG | Free for use by the PowerPC kernel                        |
 
 ## Access rules
 
-As defined by the PowerPC architecture, bit ``0x10`` of the SPR number selects privileged registers. Accessing one of them in user mode (``MSR[PR]`` set) raises a program exception (vector ``0x700``).
+As defined by the PowerPC architecture, bit ``0x10`` of the SPR number selects privileged registers. Accessing one of them in user mode (``MSR[PR]`` set) raises a program exception (vector ``0x700``). The JIT cache figures ``916`` to ``919`` are the exception: they can be read in user mode, so that a monitor program needs no ``Super()``/``User()`` to show them. Writing them is still privileged.
 
 Accessing an unknown register raises a program exception in both user and supervisor mode, as on PowerPC 750. The target register of ``mfspr`` is not changed in that case. The same applies to ``mtspr`` on the read only user registers ``900`` to ``906``, and to ``mftb`` with an invalid time base register.
 
 Two groups of registers do not raise an exception in supervisor mode:
 
-* Privileged read only registers ``916`` to ``919`` and ``PVR``: ``mtspr`` is ignored.
+* Read only registers ``916`` to ``919`` and ``PVR``: ``mtspr`` is ignored (in user mode it raises the program exception).
 * Registers which exist in PowerPC 750, but are not implemented by Emu68: ``mfspr`` returns ``0`` and ``mtspr`` is ignored. These are ``SDR1``, ``EAR``, ``IBAT0`` to ``IBAT3``, ``DBAT0`` to ``DBAT3``, ``HID0``, ``HID1``, ``IABR``, ``DABR``, ``L2CR``, ``ICTC``, ``THRM1`` to ``THRM3``, and the performance monitor (``952`` to ``959``). Its user level copies ``936`` to ``943`` return ``0`` in user mode, too, but cannot be written. Writes to the time base registers ``284`` and ``285`` are ignored. Since ``EAR`` always reads as ``0``, external control is disabled and the ``eciwx`` and ``ecowx`` instructions raise a DSI exception (vector ``0x300``).
 
 When the Amiga is reset, the PowerPC starts again from its reset vector. ``JITCTRL`` and ``JITCTRL2`` return to their defaults, ``BASE``, ``INSNCNT``, ``IDLE`` and ``JITCMISS`` are cleared. ``ARMCNT`` keeps counting.

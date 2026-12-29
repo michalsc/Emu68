@@ -435,7 +435,14 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
 
     if (!isReadableSPR(spr)) return emitIllegalInstruction(tc);
 
-    if (spr & 0x10)
+    /*
+        The JIT cache figures (916-919) are read-only statistics: readable in user mode too, so
+        that a monitor needs no Super()/User() to read them. Bit 0x10 of their numbers would
+        make them supervisor-only. JIT_CONTROL and JIT_CONTROL_2 (920, 921) stay supervisor-only.
+    */
+    const bool user_readable = (spr >= 916 && spr <= 919);
+
+    if ((spr & 0x10) && !user_readable)
     {
         SupervisorCheck sc(tc);
 
@@ -488,18 +495,6 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                     mov_immed_u16(reg_rd, (EMU68_VERSION_MAJOR << 8) | EMU68_VERSION_MINOR, 0),
                     movk_immed_u16(reg_rd, 0xee68, 1)
                 });
-                break;
-            case 916:   /* JIT_CACHE_TOTAL */
-                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_TOTAL)));
-                break;
-            case 917:   /* JIT_CACHE_FREE */
-                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_FREE)));
-                break;
-            case 918:   /* JIT_CACHE_MISS */
-                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_MISS)));
-                break;
-            case 919:   /* JIT_UNIT_COUNT */
-                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, JIT_UNIT_COUNT)));
                 break;
             case 920:   /* JIT_CONTROL */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, JIT_CONTROL)));
@@ -582,6 +577,18 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                     mrs(tmp, sys_CNTPCT_EL0),
                     lsr64(reg_rd, tmp, 32)
                 });
+                break;
+            case 916:   /* JIT_CACHE_TOTAL, user readable (see above) */
+                tc->emit(ldr_offset(tc->getCTX(), reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_TOTAL)));
+                break;
+            case 917:   /* JIT_CACHE_FREE */
+                tc->emit(ldr_offset(tc->getCTX(), reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_FREE)));
+                break;
+            case 918:   /* JIT_CACHE_MISS */
+                tc->emit(ldr_offset(tc->getCTX(), reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_MISS)));
+                break;
+            case 919:   /* JIT_UNIT_COUNT */
+                tc->emit(ldr_offset(tc->getCTX(), reg_rd, __builtin_offsetof(PPCState, JIT_UNIT_COUNT)));
                 break;
             case 904: /* CNTFRQ - Decrementer counter frequency */
                 tc->emit(mrs(reg_rd, sys_CNTFRQ_EL0));
