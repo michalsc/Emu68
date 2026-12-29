@@ -70,16 +70,16 @@ namespace Emu68::M68k::Interpreter::LineF {
 
 [[gnu::noinline]] void updateFlagsFPU(double value)
 {
-    uint32_t fpsr = FPSR;
-    uint64_t tmp;
-    asm volatile(
-        "fcmp   %d2, #0.0           \n\t"
-        "bic    %w0,%w0,0x0f000000  \n\t"
-        "mrs    %1, NZCV            \n\t"
-        "bic    %w1, %w1, 0x20000000  \n\t"
-        "orr    %w0, %w0, %w1, LSR #4  \n\t"
-        :"=r"(fpsr),"=r"(tmp):"y"(value),"0"(fpsr):"cc");
-    FPSR = fpsr;
+    /* Comparing with zero loses the sign of zero and cannot identify infinity. */
+    uint64_t bits = std::bit_cast<uint64_t>(value);
+    uint64_t magnitude = bits & 0x7fffffffffffffffULL;
+    uint32_t flags = bits >> 63 ? FPSR_N : 0;
+
+    if (magnitude == 0) { flags |= FPSR_Z; }
+    else if (magnitude == 0x7ff0000000000000ULL) { flags |= FPSR_I; }
+    else if (magnitude > 0x7ff0000000000000ULL) { flags |= FPSR_NAN; }
+
+    FPSR = (FPSR & ~FPCC) | flags;
 }
 
 /*
