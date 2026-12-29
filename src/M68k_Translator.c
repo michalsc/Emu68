@@ -789,6 +789,9 @@ static uint32_t EmitINSN_MMU(struct TranslatorContext *ctx)
 
             /* Data which the emitters leave behind the code */
             end = ctx->tc_CodePtr;
+            /* A branch to before the start of the unit adds one more marker, behind the exit block */
+            if (end[-1] == INSN_TO_LE(MARKER_BREAK))
+                end--;
             if (end[-1] == INSN_TO_LE(MARKER_EXIT_BLOCK))
             {
                 end -= 5;
