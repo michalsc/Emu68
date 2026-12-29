@@ -91,7 +91,7 @@ double exp(double x)
 	/* special cases */
 	if (hx >= 0x4086232b) {  /* if |x| >= 708.39... */
 		if (isnan(x))
-			return x;
+			return x + x;
 		if (x > 709.782712893383973096) {
 			/* overflow if x!=inf */
 			x *= 0x1p1023;
