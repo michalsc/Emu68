@@ -8,7 +8,7 @@ double cosh(double x)
 {
 	union {double f; uint64_t i;} u = {.f = x};
 	uint32_t w;
-	double t;
+	double t, original = x;
 
 	/* |x| */
 	u.i &= (uint64_t)-1/2;
@@ -33,7 +33,10 @@ double cosh(double x)
 		return 0.5*(t + 1/t);
 	}
 
-	/* |x| > log(DBL_MAX) or nan */
+	if (isnan(original))
+		return original + original;
+
+	/* |x| > log(DBL_MAX) */
 	/* note: the result is stored to handle overflow */
 	t = __expo2(x);
 	return t;
