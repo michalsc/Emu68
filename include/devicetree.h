@@ -75,6 +75,7 @@ of_node_t * dt_make_node(const char *name);
 void dt_add_node(of_node_t *parent, of_node_t *node);
 void dt_add_property(of_node_t *node, const char *propname, const void *propvalue, uint32_t proplen);
 bool dt_is_compatible(of_node_t *node, const char *name);
+void *dt_flatten(uint32_t *size, of_property_t *watch, uint32_t *watch_offset);
 
 #ifdef __cplusplus
 }
