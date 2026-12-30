@@ -48,6 +48,14 @@ struct TranslatorContext {
         uint16_t *  tc_OrigM68kCodePtr;
         uint32_t *  tc_OrigPPCCodePtr;
     };
+    bool            tc_SupervisorChecked;   /* Unit continues in supervisor mode only */
+};
+
+/* Exception path of a privileged instruction, kept until the instruction is complete */
+struct SupervisorCheck {
+    uint32_t *      sc_Branch;              /* NULL if the check was not necessary */
+    uint32_t        sc_Length;
+    uint32_t        sc_Code[128];
 };
 
 // Set in host flags when NZCV aarch64 are synced with FPU flags
@@ -160,6 +168,9 @@ void EMIT_ResetOffsetPC(struct TranslatorContext *ctx);
 void EMIT_LoadFromEffectiveAddress(struct TranslatorContext *ctx, uint8_t size, uint8_t *arm_reg, uint8_t ea, uint8_t *ext_words, uint8_t read_only, int32_t *imm_offset);
 void EMIT_StoreToEffectiveAddress(struct TranslatorContext *ctx, uint8_t size, uint8_t *arm_reg, uint8_t ea, uint8_t *ext_words, int sign_extend);
 void EMIT_Exception(struct TranslatorContext *ctx, uint16_t exception, uint8_t format, ...);
+void EMIT_BeginSupervisor(struct TranslatorContext *ctx, struct SupervisorCheck *check);
+void EMIT_EndSupervisor(struct TranslatorContext *ctx, const struct SupervisorCheck *check);
+void EMIT_LocalExitNoLoop(struct TranslatorContext *ctx, uint32_t insn_fixup);
 bool EMIT_LocalExit(struct TranslatorContext *ctx, uint32_t insn_count_fixup, uint16_t *pc);
 bool EMIT_ChainedExit(struct TranslatorContext *ctx, uint32_t insn_count_fixup, uint16_t *target);
 
