@@ -12,6 +12,7 @@
 #include <emu68/stats.h>
 #include "config.h"
 #include "support.h"
+#include <emu68/m68k/mmu040.h>
 #include "tlsf.h"
 #include "ps_protocol.h"
 #include "M68k.h"
@@ -49,14 +50,14 @@ volatile uint8_t gpio_lock;
 
 static void usleep(uint64_t delta)
 {
-    uint64_t hi = LE32(*(volatile uint32_t*)0xf2003008);
-    uint64_t lo = LE32(*(volatile uint32_t*)0xf2003004);
+    uint64_t hi = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008));
+    uint64_t lo = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003004));
     uint64_t t1, t2;
 
-    if (hi != LE32(*(volatile uint32_t*)0xf2003008))
+    if (hi != LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008)))
     {
-        hi = LE32(*(volatile uint32_t*)0xf2003008);
-        lo = LE32(*(volatile uint32_t*)0xf2003004);
+        hi = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008));
+        lo = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003004));
     }
 
     t1 = (hi << 32) | lo;
@@ -64,12 +65,12 @@ static void usleep(uint64_t delta)
     t2 = 0;
 
     do {
-        hi = LE32(*(volatile uint32_t*)0xf2003008);
-        lo = LE32(*(volatile uint32_t*)0xf2003004);
-        if (hi != LE32(*(volatile uint32_t*)0xf2003008))
+        hi = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008));
+        lo = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003004));
+        if (hi != LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008)))
         {
-            hi = LE32(*(volatile uint32_t*)0xf2003008);
-            lo = LE32(*(volatile uint32_t*)0xf2003004);
+            hi = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008));
+            lo = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003004));
         }
         t2 = (hi << 32) | lo;
     } while (t2 < t1);
@@ -103,7 +104,7 @@ uint32_t bitbang_delay;
 void bitbang_putByte(uint8_t byte)
 {
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
 
     uint64_t t0 = 0, t1 = 0;
     asm volatile("mrs %0, CNTPCT_EL0":"=r"(t0));
@@ -145,7 +146,7 @@ void (*fs_putByte)(uint8_t);
 void fastSerial_putByte_pi3(uint8_t byte)
 {
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
   
     /* Wait for CTS to go high */
     //while (0 == (*(gpio + 13) & LE32(FS_CTS))) {}
@@ -194,7 +195,7 @@ void fastSerial_putByte_pi3(uint8_t byte)
 void fastSerial_putByte_pi4(uint8_t byte)
 {
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
   
     /* Start bit */
     *(gpio + 10) = LE32(FS_DO);
@@ -240,7 +241,7 @@ void fastSerial_putByte_pi4(uint8_t byte)
 void fastSerial_reset()
 {
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
 
     /* Leave FS_CLK and FS_DO high */
     *(gpio + 7) = LE32(FS_CLK);
@@ -267,7 +268,7 @@ void fastSerial_putByte(uint8_t byte)
     }
 
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
   
     if (fs_putByte)
         fs_putByte(byte);
@@ -281,7 +282,7 @@ void fastSerial_init()
     uint64_t tmp;
 
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
   
     asm volatile("mrs %0, CNTFRQ_EL0":"=r"(tmp));
 
@@ -303,8 +304,8 @@ void force_pistorm_model(uint8_t)
 }
 
 static void pistorm_setup_io() {
-    gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
-    gpclk = ((volatile unsigned *)BCM2708_PERI_BASE) + GPCLK_ADDR / 4;
+    gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
+    gpclk = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPCLK_ADDR / 4;
 }
 
 static void setup_gpclk() {
@@ -855,9 +856,9 @@ unsigned int ps_get_ipl_zero()
 
 #define INT2_ENABLED 1
 
-#define PM_RSTC         ((volatile unsigned int*)(0xf2000000 + 0x0010001c))
-#define PM_RSTS         ((volatile unsigned int*)(0xf2000000 + 0x00100020))
-#define PM_WDOG         ((volatile unsigned int*)(0xf2000000 + 0x00100024))
+#define PM_RSTC         ((volatile unsigned int*)(M68K_PHYS_WINDOW + 0xf2000000 + 0x0010001c))
+#define PM_RSTS         ((volatile unsigned int*)(M68K_PHYS_WINDOW + 0xf2000000 + 0x00100020))
+#define PM_WDOG         ((volatile unsigned int*)(M68K_PHYS_WINDOW + 0xf2000000 + 0x00100024))
 #define PM_WDOG_MAGIC   0x5a000000
 #define PM_RSTC_FULLRST 0x00000020
 
@@ -881,9 +882,9 @@ static uint64_t get_microseconds()
     uint32_t hi, lo;
 
     do {
-        hi = LE32(*(volatile uint32_t*)0xf2003008);
-        lo = LE32(*(volatile uint32_t*)0xf2003004);
-    } while (hi != LE32(*(volatile uint32_t*)0xf2003008));
+        hi = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008));
+        lo = LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003004));
+    } while (hi != LE32(*(volatile uint32_t*)(M68K_PHYS_WINDOW + 0xf2003008)));
 
     return ((uint64_t)hi << 32) | lo;
 }
@@ -986,7 +987,7 @@ static void request_reset()
 void ps_housekeeper() 
 {
     if (!gpio)
-        gpio = ((volatile unsigned *)BCM2708_PERI_BASE) + GPIO_ADDR / 4;
+        gpio = ((volatile unsigned *)(M68K_PHYS_WINDOW + BCM2708_PERI_BASE)) + GPIO_ADDR / 4;
   
     extern uint64_t arm_cnt;
     uint64_t t0;

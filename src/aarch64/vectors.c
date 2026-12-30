@@ -18,6 +18,7 @@
 #include "cache.h"
 #include "intc.h"
 #include "globals.h"
+#include <emu68/m68k/mmu040.h>
 
 #define FULL_CONTEXT 0
 
@@ -352,6 +353,7 @@ void reset_int_shadow(void)
 enum
 {
     CIAAPRA = 0xBFE001,
+    CIAASDR = 0xBFEC01,
     CIABPRB = 0xBFD100,
 
     VPOSR   = 0xDFF004,
@@ -1184,6 +1186,52 @@ static inline uint64_t SYSGetValueFromReg(uint8_t regNr, uint64_t *ctx)
     }
 #endif
     return value;
+}
+
+/* Access to registers of interrupted code for mmu_abort.c */
+uint64_t SYSRegRead(uint32_t reg, uint64_t *ctx)
+{
+    return reg == 31 ? 0 : SYSGetValueFromReg(reg, ctx);
+}
+
+void SYSRegWrite(uint32_t reg, uint64_t value, uint64_t *ctx)
+{
+    if (reg != 31)
+        SYSPutValueToReg(value, reg, ctx);
+}
+
+/* Access to 68k bus with physical address, used when 68040 MMU is active */
+void SYSBusRead(uint64_t phys, uint64_t size, uint64_t *out)
+{
+    SYSReadValFromAddr(&out[0], &out[1], size, phys);
+}
+
+void SYSBusWrite(uint64_t phys, uint64_t size, uint64_t hi, uint64_t lo)
+{
+    if (phys == globals.putmsg_port_addr && size == 4)
+    {
+        /* Argument is a logical address of the string */
+        for (uint32_t va = hi; ; va++)
+        {
+            mmu040_xlat_t x = mmu040_translate(va, MMU040_PROBE | (mmu040_shadow_is_super() ? MMU040_SUPER : 0));
+            struct m68k_target t;
+
+            if (x.result != MMU040_OK)
+                return;
+
+            m68k_phys_resolve(x.phys, &t);
+            if (t.desc == 0)
+                return;
+
+            const char c = *(const char *)(M68K_PHYS_WINDOW + x.phys);
+            if (c == 0)
+                return;
+
+            kprintf("%c", c);
+        }
+    }
+
+    SYSWriteValToAddr(hi, lo, size, phys);
 }
 
 int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr, uint64_t esr, uint64_t far)
@@ -2205,7 +2253,11 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
     cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
-    if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
+    if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(mmu040_active) && cpu_id == 0)
+    {
+        handled = mmu040_data_abort(ctx, elr, esr, far);
+    }
+    else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
     {
         int writeFault = (esr & (1 << 6)) != 0;
 
@@ -2221,6 +2273,11 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     else if ((esr & ~0xffff) == 0x56000000)
     {
         handled = 1;
+
+        if ((esr & 0xffff) >= MMU040_SVC_RESTART && cpu_id == 0)
+        {
+            handled = mmu040_restart_from_svc(ctx, elr, esr & 0xffff);
+        }
 
         if ((esr & 0xffff) == 0x100)
         {

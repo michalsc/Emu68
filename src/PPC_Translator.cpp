@@ -1470,7 +1470,7 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
 
 static inline int EmitINSN(PPCTranslatorContext *tc)
 {
-    uint32_t opcode = cache_read_32(ICACHE, (uint32_t)(uintptr_t)tc->getPC());
+    uint32_t opcode = cache_read_32_phys(ICACHE, (uint32_t)(uintptr_t)tc->getPC());
     uint8_t group = opcode >> 26;
     int count = -1;
 
@@ -2075,7 +2075,7 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     unit->ptu_PPCAddress = (uint32_t)(uintptr_t)orig_ppccodeptr;
     unit->ptu_PPCLow = (uint32_t)(uintptr_t)ppc_low;
     unit->ptu_PPCHigh = (uint32_t)(uintptr_t)ppc_high;
-    unit->ptu_Fingerprint = cache_read_32(ICACHE, unit->ptu_PPCAddress) ^ cache_read_32(ICACHE, unit->ptu_PPCAddress + 4);
+    unit->ptu_Fingerprint = cache_read_32_phys(ICACHE, unit->ptu_PPCAddress) ^ cache_read_32_phys(ICACHE, unit->ptu_PPCAddress + 4);
     
     asm volatile("mrs %0, CNTPCT_EL0":"=r"(time_start));
     unit->ptu_CRC32 = CalcCRC32(ppc_low, ppc_high);
@@ -2171,7 +2171,7 @@ PPCTranslationUnit *ppcVerifyUnit(PPCTranslationUnit *unit)
             First check fingerprint - if this one changed then there is no need to calculate CRC32
             of the whole block
         */
-        uint32_t fp = cache_read_32(ICACHE, unit->ptu_PPCAddress) ^ cache_read_32(ICACHE, unit->ptu_PPCAddress + 4);
+        uint32_t fp = cache_read_32_phys(ICACHE, unit->ptu_PPCAddress) ^ cache_read_32_phys(ICACHE, unit->ptu_PPCAddress + 4);
 
         /* If FP matches, calculate CRC32 */
         if (fp == unit->ptu_Fingerprint)

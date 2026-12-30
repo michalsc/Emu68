@@ -103,6 +103,9 @@ struct M68KState
     volatile uint8_t * PPC_EE_FLAG;
 
     uint64_t JIT_EPOCH;
+
+    /* Set by a translation unit: next instruction has to be executed by the interpreter */
+    uint32_t MMU_STEP;
 };
 
 #define CACR_DE 0x80000000

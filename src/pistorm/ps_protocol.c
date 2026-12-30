@@ -13,6 +13,7 @@
 #include "globals.h"
 #include "config.h"
 #include "support.h"
+#include <emu68/m68k/mmu040.h>
 #include "tlsf.h"
 #include "libdeflate.h"
 #include "ps_protocol.h"
@@ -28,7 +29,7 @@ static inline uint64_t get_microseconds()
     {
         uint32_t LO;
         uint32_t HI;
-    } *CLOCK = (volatile void *)0xf2003004;
+    } *CLOCK = (volatile void *)(M68K_PHYS_WINDOW + 0xf2003004);
 
     uint64_t hi = CLOCK->HI;
     uint64_t lo = CLOCK->LO;
@@ -51,7 +52,7 @@ static void usleep(uint64_t delta)
     {
         uint32_t LO;
         uint32_t HI;
-    } *CLOCK = (volatile void *)0xf2003004;
+    } *CLOCK = (volatile void *)(M68K_PHYS_WINDOW + 0xf2003004);
 
     uint64_t hi = CLOCK->HI;
     uint64_t lo = CLOCK->LO;
@@ -208,7 +209,7 @@ static inline void ticksleep_wfe(uint64_t ticks)
 #define DIRECTION_INPUT 0
 #define DIRECTION_OUTPUT 1
 
-#define BCM2708_PERI_BASE 0xF2000000
+#define BCM2708_PERI_BASE (M68K_PHYS_WINDOW + 0xF2000000)
 #define BCM2708_PERI_SIZE 0x01000000
 
 #define GPIO_ADDR 0x200000
@@ -1995,9 +1996,9 @@ extern uint32_t overlay;
 volatile int housekeeper_enabled = 0;
 volatile int ignore_reset = 0;
 
-#define PM_RSTC ((volatile unsigned int *)(0xf2000000 + 0x0010001c))
-#define PM_RSTS ((volatile unsigned int *)(0xf2000000 + 0x00100020))
-#define PM_WDOG ((volatile unsigned int *)(0xf2000000 + 0x00100024))
+#define PM_RSTC ((volatile unsigned int *)(M68K_PHYS_WINDOW + 0xf2000000 + 0x0010001c))
+#define PM_RSTS ((volatile unsigned int *)(M68K_PHYS_WINDOW + 0xf2000000 + 0x00100020))
+#define PM_WDOG ((volatile unsigned int *)(M68K_PHYS_WINDOW + 0xf2000000 + 0x00100024))
 #define PM_WDOG_MAGIC 0x5a000000
 #define PM_RSTC_FULLRST 0x00000020
 

@@ -12,6 +12,7 @@
 
 #include "devicetree.h"
 #include "support_rpi.h"
+#include <emu68/m68k/mmu040.h>
 #include "mmu.h"
 #include "tlsf.h"
 #include "spinlock.h"
@@ -144,7 +145,7 @@ static inline void putByte(void *io_base, char chr)
 #endif
 
 #undef ARM_PERIIOBASE
-#define ARM_PERIIOBASE 0xf2000000
+#define ARM_PERIIOBASE (M68K_PHYS_WINDOW + 0xf2000000)
 
 volatile unsigned char print_lock = 0;
 

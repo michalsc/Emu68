@@ -7,6 +7,7 @@
     with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 */
 
+#include <emu68/m68k/mmu040.h>
 #include "support.h"
 #include "devicetree.h"
 
@@ -15,6 +16,12 @@
 static uintptr_t gic_base;
 static uintptr_t gic_base_cpu;
 static uintptr_t local_intc_base;
+
+/* Peripherals mapped below 4GB are accessed through the window which does not depend on 68k MMU */
+static inline uintptr_t kernel_address(uintptr_t addr)
+{
+    return (addr != 0 && (addr >> 32) == 0) ? addr + M68K_PHYS_WINDOW : addr;
+}
 
 /* Distributor registers */
 
@@ -280,8 +287,8 @@ void intc_global_init()
             gic_virt_base[1] += 0xffffff9000000000ULL;
         }
 #endif
-        gic_base = gic_virt_base[0];
-        gic_base_cpu = gic_virt_base[1];
+        gic_base = kernel_address(gic_virt_base[0]);
+        gic_base_cpu = kernel_address(gic_virt_base[1]);
 
         kprintf("[BOOT] Found GICv2\n[BOOT]   Distributor @ %p\n[BOOT]   CPU area @ %p\n", gic_base, gic_base_cpu);
     }
@@ -362,6 +369,7 @@ void intc_global_init()
             local_intc_base += 0xffffff9000000000ULL;
         }
 #endif
+        local_intc_base = kernel_address(local_intc_base);
         kprintf("[BOOT] Found Legacy INTC @ %p\n", local_intc_base);
     }
 

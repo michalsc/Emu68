@@ -238,6 +238,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,aligned(4096),section(".int.jumptable.9"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,aligned(4096),section(INT_JUMPTABLE("9")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::Line9

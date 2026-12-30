@@ -187,3 +187,9 @@ Writing ``1`` requests an external interrupt on the PowerPC, which is taken as s
 ## IDLELO, IDLEHI - Idle time
 
 Total time the M68k has spent waiting in the ``STOP`` instruction, in ticks of the free running counter (see ``CNTFRQ``). The value is 64 bit wide and split into two registers, the procedure shown for the free running counter should be used to read it. The load of the M68k within a period of time is the part of counter ticks which was not added here.
+
+## 68040 MMU registers
+
+`TC`, `ITT0`, `ITT1`, `DTT0`, `DTT1`, `MMUSR`, `URP`, `SRP`, `SFC` and `DFC` work as described in the MC68040
+User's Manual. Translation is active when `TC.E` is set, or when an enabled transparent translation register has
+its write-protect bit set. Cache modes of pages are reported in `MMUSR`, but they have no effect.

@@ -30,6 +30,7 @@ void cache_invalidate_range(enum CacheType type, uint32_t address, uint32_t len)
 uint8_t cache_read_8(enum CacheType type, uint32_t address);
 uint16_t cache_read_16(enum CacheType type, uint32_t address);
 uint32_t cache_read_32(enum CacheType type, uint32_t address);
+uint32_t cache_read_32_phys(enum CacheType type, uint32_t address);
 uint64_t cache_read_64(enum CacheType type, uint32_t address);
 uint128_t cache_read_128(enum CacheType type, uint32_t address);
 

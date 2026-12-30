@@ -15,6 +15,7 @@
 #include "disasm.h"
 #include "RegisterMapping.h"
 #include "globals.h"
+#include <emu68/m68k/mmu040.h>
 
 #ifdef PISTORM_CLASSIC
 #define PS_PROTOCOL_IMPL
@@ -402,9 +403,9 @@ static inline struct M68KTranslationUnit *FindUnitNoLRU(struct List *icache)
 
 extern volatile unsigned char bus_lock;
 
-static inline int GetIPLLevel()
+static inline int ReadIPLLevel()
 {
-    volatile uint32_t *gpio = (void *)0xf2200000;
+    volatile uint32_t *gpio = (void *)(M68K_PHYS_WINDOW + 0xf2200000);
 
     *(gpio + 7) = LE32(REG_STATUS << PIN_A0);
     *(gpio + 7) = LE32(1 << PIN_RD);
@@ -419,25 +420,36 @@ static inline int GetIPLLevel()
     return (value >> 21) & 7;
 }
 
+/*
+    Accept the level only if two subsequent reads are the same, like the housekeeper of PiStorm32
+    does. A mismatch is read again here and not left for the next check, because STOP would end
+    without an interrupt then. The number of reads is limited, 0 means no stable level.
+*/
+static inline int GetIPLLevel()
+{
+    int prev = ReadIPLLevel();
+
+    for (int i = 0; i < 8; i++)
+    {
+        int level = ReadIPLLevel();
+
+        if (level == prev)
+            return level;
+
+        prev = level;
+    }
+
+    return 0;
+}
+
 #else
 static inline int GetIPLLevel() { return 0; }
 #endif
 
-void ProcessIRQ(struct M68KState *ctx)
+/* Level of the interrupt requested now, 0 if there is none */
+static inline int GetRequestedIRQ(struct M68KState *ctx)
 {
-    uint32_t SR, SRcopy;
     int level = 0;
-    uint32_t vector;
-    uint32_t vbr;
-
-#ifdef PISTORM_ANY_MODEL
-    /* Leave the JIT or interpreter, the main loop does the reset */
-    if (unlikely(ctx->INTF.RESET))
-    {
-        ARMCode = 0;
-        return;
-    }
-#endif
 
     /* Find out requested IPL level based on ARM state and real IPL line */
     if (ctx->INTF.ARM_err)
@@ -516,6 +528,27 @@ void ProcessIRQ(struct M68KState *ctx)
 #endif
     }
 
+    return level;
+}
+
+void ProcessIRQ(struct M68KState *ctx)
+{
+    uint32_t SR, SRcopy;
+    int level;
+    uint32_t vector;
+    uint32_t vbr;
+
+#ifdef PISTORM_ANY_MODEL
+    /* Leave the JIT or interpreter, the main loop does the reset */
+    if (unlikely(ctx->INTF.RESET))
+    {
+        ARMCode = 0;
+        return;
+    }
+#endif
+
+    level = GetRequestedIRQ(ctx);
+
     /* Get SR and test the IPL mask value */
     SR = getSR();
 
@@ -570,6 +603,88 @@ void ProcessIRQ(struct M68KState *ctx)
         /* Load PC */
         __asm__ volatile("ldr %w0, [%1, %2]":"=r"(PC):"r"(vbr),"r"(vector)); 
     }
+}
+
+/* Remove entries of user (1) and/or supervisor (2) space, bit 0 of the key is the space */
+void M68K_LRUInvalidateSpaces(uint32_t spaces)
+{
+    for (int i = 0; i < EMU68_LRU_SET_COUNT * EMU68_LRU_WAY_COUNT; i++)
+    {
+        if (LRU.cache[i].m68k != (uintptr_t)-1 && (spaces & ((LRU.cache[i].m68k & 1) ? 2 : 1)))
+        {
+            LRU.cache[i].m68k = -1;
+            LRU.cache[i].arm = (void*)-1;
+            LRU.alloc[i / EMU68_LRU_WAY_COUNT] |= ALLOC_TOP_BIT >> (i % EMU68_LRU_WAY_COUNT);
+        }
+    }
+}
+
+/* Chain slot of the exit which has left the loop below */
+HostChainSlot *M68K_ExitSlot;
+
+/*
+    Run translated code with the 68040 MMU active as long as nothing special happens. Called under a
+    guard, with the first unit in ARMCode. The address space does not change here. An access fault
+    leaves this function through the guard, everything what matters is in registers.
+*/
+void M68K_FastLoopMMU(void)
+{
+    struct M68KState *ctx = getCTX();
+    const uint32_t space = (getSR() & SR_S) ? 1 : 0;
+
+    M68K_ExitSlot = NULL;
+
+    while (1)
+    {
+        const uintptr_t entry = (uintptr_t)ARMCode;
+        HostChainSlot *slot = NULL;
+
+        ARMCode();
+
+        if (unlikely(ARMCode == NULL || ctx->INT64 != 0 || ctx->MMU_STEP != 0 || mmu040_remap_pending != 0))
+            return;
+
+        if ((uintptr_t)ARMCode != entry)
+            slot = GetChainSlot((uintptr_t)ARMCode);
+
+        uint32_t *code = NULL;
+
+#ifndef PISTORM_ANY_MODEL
+        if (likely(PC != 0))
+#endif
+        if (likely((PC & 1) == 0))
+            code = LRU_FindBlock(&LRU, PC | space);
+
+        if (unlikely(code == NULL))
+        {
+            M68K_ExitSlot = slot;
+            return;
+        }
+
+        if (slot != NULL && slot->cs_M68kAddress == PC)
+        {
+            slot->cs_HostEntry = (uintptr_t)code;
+            slot->cs_Epoch = ctx->JIT_EPOCH;
+        }
+
+        ARMCode = (void *)code;
+    }
+}
+
+/* Access to the main loop internals for the variant with 68040 MMU, see M68k_MMULoop.c */
+uint32_t *M68K_LRUFind(uint32_t key)
+{
+    return LRU_FindBlock(&LRU, key);
+}
+
+void M68K_LRUInsert(struct M68KTranslationUnit *unit)
+{
+    LRU_InsertBlock(&LRU, unit);
+}
+
+int M68K_GetRequestedIRQ(struct M68KState *ctx)
+{
+    return GetRequestedIRQ(ctx);
 }
 
 void InterpreterLoop()
@@ -866,6 +981,13 @@ void MainLoop()
             return;
         }
 #endif
+        /* 68040 MMU was enabled? */
+        if (unlikely(mmu040_update_mode(ctx)))
+        {
+            mmu040_main_loop(ctx);
+            continue;
+        }
+
         /* Get SR register */
         uint32_t sr = vgetq_lane_u16(vreinterpretq_u16_u64(reserved_reg_q19), 5);
 

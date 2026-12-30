@@ -192,7 +192,7 @@ void PACK(uint32_t opcode)
     uint32_t tmp;
     const int RegX = opcode & 7;
     const int RegY = (opcode >> 9) & 7;
-    const uint32_t extension = *getPC<uint16_t*>(2);
+    const uint32_t extension = fetchPC<uint16_t>(2);
 
     advancePC(4);
     commitPC();
@@ -219,7 +219,7 @@ void UNPK(uint32_t opcode)
     uint32_t tmp;
     const int RegX = opcode & 7;
     const int RegY = (opcode >> 9) & 7;
-    const uint32_t extension = *getPC<uint16_t*>(2);
+    const uint32_t extension = fetchPC<uint16_t>(2);
 
     advancePC(4);
     commitPC();
@@ -402,6 +402,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,aligned(4096),section(".int.jumptable.8"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,aligned(4096),section(INT_JUMPTABLE("8")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::Line8

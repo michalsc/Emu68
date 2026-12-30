@@ -74,7 +74,7 @@ void STOP(uint32_t)
 
     /* Modifying SR requires supervisor rights */
     if (sr & SR_S) {
-        uint32_t newSR = swapVC(*getPC<uint16_t*>(2));
+        uint32_t newSR = swapVC(fetchPC<uint16_t>(2));
 
         advancePC(4);
 
@@ -289,6 +289,24 @@ void RTE(uint32_t)
         
         sr = swapVC(*(uint16_t*)((uintptr_t)A7) & SR_ALL);
 
+#if EMU68_MMU_INTERPRETER
+        /* Access fault. Writes were already completed by software, only pending trace matters */
+        if (static_cast<uint32_t>(frame) == 0x7000) {
+            const uint16_t ssw = *(uint16_t*)((uintptr_t)A7 + 0x0c);
+
+            A7 += 60;
+            setPC(newPC);
+            changedSR ^= sr;
+            handleChangedSR(sr, changedSR);
+            SR = sr;
+
+            if (ssw & SSW_CT) {
+                raiseException(VECTOR_TRACE, ExceptionFrameFormat::FORMAT_2, newPC, 0);
+            }
+            return;
+        }
+#endif
+
         if (frame != ExceptionFrameFormat::FORMAT_0 && frame != ExceptionFrameFormat::FORMAT_2) {
             raiseException(VECTOR_FORMAT_ERROR, ExceptionFrameFormat::FORMAT_0, 0, 0);
             return;
@@ -311,7 +329,7 @@ void RTE(uint32_t)
 
 void RTD(uint32_t)
 {
-    int32_t displacement = *getPC<int16_t*>(2);
+    int32_t displacement = fetchPC<int16_t>(2);
     setPC(*(uint32_t *)(uintptr_t)A7);
     A7 += 4 + displacement;
     globals.trace_branch_flag = true;
@@ -364,7 +382,7 @@ void JSR(uint32_t)
 template<uint8_t An>
 void LINK_W(uint32_t)
 {
-    int16_t displ = *getPC<int16_t*>(2);
+    int16_t displ = fetchPC<int16_t>(2);
     A7 -= 4;
     *(uint32_t *)(uintptr_t)A7 = getA<An, uint32_t>();
     setA<An, uint32_t>(A7);
@@ -375,7 +393,7 @@ void LINK_W(uint32_t)
 template<uint8_t An>
 void LINK_L(uint32_t)
 {
-    int32_t displ = *getPC<int32_t*>(2);
+    int32_t displ = fetchPC<int32_t>(2);
     A7 -= 4;
     *(uint32_t *)(uintptr_t)A7 = getA<An, uint32_t>();
     setA<An, uint32_t>(A7);
@@ -451,7 +469,7 @@ void MOVEC(uint32_t opcode)
     if (SR & SR_S)
     {
         struct M68KState *ctx = getCTX();
-        uint16_t opcode2 = *getPC<uint16_t*>(2);
+        uint16_t opcode2 = fetchPC<uint16_t>(2);
         uint16_t cr = opcode2 & 0x0fff;
         uint8_t reg = (opcode2 >> 12) & 7;
         
@@ -460,13 +478,34 @@ void MOVEC(uint32_t opcode)
             // Register to Control Register
             uint32_t dn = opcode2 & 0x8000 ? getA<uint32_t>(reg) : getD<uint32_t>(reg);
 
+#if EMU68_MMU_INTERPRETER
+            uint32_t old = 0;
+
+            switch (cr) {
+                case 0x003: old = ctx->TCR;     break;
+                case 0x004: old = ctx->ITT0;    break;
+                case 0x005: old = ctx->ITT1;    break;
+                case 0x006: old = ctx->DTT0;    break;
+                case 0x007: old = ctx->DTT1;    break;
+                case 0x806: old = ctx->URP;     break;
+                case 0x807: old = ctx->SRP;     break;
+            }
+#endif
+
             switch (cr) {
                 case 0x000: ctx->SFC = dn & 7;                      break;
                 case 0x001: ctx->DFC = dn & 7;                      break;
-                case 0x002: CACR = dn & 0x80008000;
+                case 0x002: {
+                            CACR = dn & 0x80008000;
                             /* JIT units have to be freed if the instruction cache is switched off */
+                            [[maybe_unused]] const uint64_t epoch = ctx->JIT_EPOCH;
                             safeCall([]() { check_cacr(); });
+#if EMU68_MMU_INTERPRETER
+                            /* User and supervisor space have separate epochs, both have to be changed */
+                            if (ctx->JIT_EPOCH != epoch) mmu040_units_removed();
+#endif
                             ARMCode = 0;                            break;
+                }
                 case 0x003: ctx->TCR = (dn & 0xc000);               break;
                 case 0x004: ctx->ITT0 = dn & ~0x1c9b;               break;
                 case 0x005: ctx->ITT1 = dn & ~0x1c9b;               break;
@@ -496,8 +535,15 @@ void MOVEC(uint32_t opcode)
                                                                     return;
             }
 
-            /* Do not allow enabling MMU for now */
+#if EMU68_MMU_INTERPRETER
+            mmu040_reg_written(cr, old);
+#endif
+#if !EMU68_MMU040
+            /* Do not allow enabling MMU */
             ctx->TCR &= ~0x8000;
+#endif
+            /* The main loop checks if the MMU was turned on or off */
+            if (cr >= 0x003 && cr <= 0x007) ARMCode = 0;
         } else {
             // Control Register to Register
             uint64_t val = 0;
@@ -563,7 +609,7 @@ template<uint8_t Mode, uint8_t Reg>
 void DIVU_L(uint32_t)
 {
     uint32_t sr = SR & ~SR_NZVC;
-    uint16_t opcode2 = *getPC<uint16_t*>(2);
+    uint16_t opcode2 = fetchPC<uint16_t>(2);
     uint32_t orig_PC = getPC();
 
     advancePC(4);
@@ -727,7 +773,7 @@ template<uint8_t Mode, uint8_t Reg>
 void MULU_L(uint32_t)
 {
     uint32_t sr = SR & ~SR_NZVC;
-    uint16_t opcode2 = *getPC<uint16_t*>(2);
+    uint16_t opcode2 = fetchPC<uint16_t>(2);
 
     advancePC(4);
 
@@ -808,7 +854,7 @@ template<uint8_t Mode, uint8_t Reg, bool Write, class Type>
 void MOVEM(uint32_t opcode)
 {
     bool constexpr PreDecMode = Write && Mode == 4;
-    const uint16_t regMask = *getPC<uint16_t*>(2);
+    const uint16_t regMask = fetchPC<uint16_t>(2);
     uint32_t baseptr;
     bool update_reg;
 
@@ -1480,6 +1526,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,section(".int.jumptable.4"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,section(INT_JUMPTABLE("4")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::Line4

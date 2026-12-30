@@ -12,6 +12,9 @@
 #include "support.h"
 #include "M68k.h"
 #include "RegisterAllocator.h"
+#include <emu68/m68k/mmu040.h>
+
+extern uint32_t mmu040_jit_insn;
 
 void EMIT_Exception(struct TranslatorContext *ctx, uint16_t exception, uint8_t format, ...)
 {
@@ -19,6 +22,16 @@ void EMIT_Exception(struct TranslatorContext *ctx, uint16_t exception, uint8_t f
     uint8_t sr = RA_ModifyCC(ctx);
     uint32_t ea = 0;
     uint32_t fault = 0;
+
+    /*
+        With 68040 MMU active the stack may be not accessible. Let the interpreter execute this
+        instruction again and raise the exception.
+    */
+    if (mmu040_active)
+    {
+        EMIT(ctx, svc(MMU040_SVC_RESTART + mmu040_jit_insn));
+        return;
+    }
 
     va_start(args, format);
 

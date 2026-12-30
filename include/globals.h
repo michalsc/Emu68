@@ -45,6 +45,7 @@ struct Globals
     void* m68k_jit_phys_base;
     void* ppc_jit_phys_base;
     void* m68k_jit_virt_base;
+    uint32_t m68k_jit_size;    /* size of the whole mapping, larger than what tlsf reports */
     void* ppc_jit_virt_base;
 
     // Debug port address

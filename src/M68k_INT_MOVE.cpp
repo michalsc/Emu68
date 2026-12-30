@@ -126,8 +126,8 @@ static consteval std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-static constexpr auto InsnTable_L __attribute__((used,section(".int.jumptable.2"))) = buildInsnTable<LONG>();
-static constexpr auto InsnTable_W __attribute__((used,section(".int.jumptable.3"))) = buildInsnTable<WORD>();
-static constexpr auto InsnTable_B __attribute__((used,section(".int.jumptable.1"))) = buildInsnTable<BYTE>();
+static constexpr auto InsnTable_L __attribute__((used,section(INT_JUMPTABLE("2")))) = buildInsnTable<LONG>();
+static constexpr auto InsnTable_W __attribute__((used,section(INT_JUMPTABLE("3")))) = buildInsnTable<WORD>();
+static constexpr auto InsnTable_B __attribute__((used,section(INT_JUMPTABLE("1")))) = buildInsnTable<BYTE>();
 
 } // Emu68::M68k::Interpreter

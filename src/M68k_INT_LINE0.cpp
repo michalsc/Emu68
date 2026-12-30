@@ -25,10 +25,10 @@ void ANDI(uint32_t opcode)
     PC += 2;
 
     if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-        immediate = *(Type *)(uintptr_t)PC;
+        immediate = fetchPC<Type>();
         PC += sizeof(Type);
     } else {
-        immediate = (Type)*(uint16_t *)(uintptr_t)PC; // byte imm still occupies a full word
+        immediate = (Type)fetchPC<uint16_t>(); // byte imm still occupies a full word
         PC += 2;
     }
 
@@ -64,10 +64,10 @@ void ORI(uint32_t opcode)
     PC += 2;
 
     if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-        immediate = *(Type *)(uintptr_t)PC;
+        immediate = fetchPC<Type>();
         PC += sizeof(Type);
     } else {
-        immediate = (Type)*(uint16_t *)(uintptr_t)PC; // byte imm still occupies a full word
+        immediate = (Type)fetchPC<uint16_t>(); // byte imm still occupies a full word
         PC += 2;
     }
 
@@ -103,10 +103,10 @@ void EORI(uint32_t opcode)
     PC += 2;
 
     if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-        immediate = *(Type *)(uintptr_t)PC;
+        immediate = fetchPC<Type>();
         PC += sizeof(Type);
     } else {
-        immediate = (Type)*(uint16_t *)(uintptr_t)PC; // byte imm still occupies a full word
+        immediate = (Type)fetchPC<uint16_t>(); // byte imm still occupies a full word
         PC += 2;
     }
 
@@ -140,10 +140,10 @@ void ADDI(uint32_t opcode)
     Type immediate;
     PC += 2;
     if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-        immediate = *(Type *)(uintptr_t)PC;
+        immediate = fetchPC<Type>();
         PC += sizeof(Type);
     } else {
-        immediate = (Type)*(uint16_t *)(uintptr_t)PC;
+        immediate = (Type)fetchPC<uint16_t>();
         PC += 2;
     }
 
@@ -168,10 +168,10 @@ void SUBI(uint32_t opcode)
     Type immediate;
     PC += 2;
     if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-        immediate = *(Type *)(uintptr_t)PC;
+        immediate = fetchPC<Type>();
         PC += sizeof(Type);
     } else {
-        immediate = (Type)*(uint16_t *)(uintptr_t)PC;
+        immediate = (Type)fetchPC<uint16_t>();
         PC += 2;
     }
 
@@ -196,10 +196,10 @@ void CMPI(uint32_t opcode)
     Type immediate;
     
     if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-        immediate = *getPC<Type*>(2);
+        immediate = fetchPC<Type>(2);
         advancePC(2 + sizeof(Type));
     } else {
-        immediate = (Type)*getPC<uint16_t*>(2);
+        immediate = (Type)fetchPC<uint16_t>(2);
         advancePC(4);
     }
 
@@ -220,14 +220,14 @@ void CMPI(uint32_t opcode)
 
 void ORI_to_CCR(uint32_t)
 {
-    uint16_t immed = swapVC(*getPC<uint8_t*>(3) & SR_CCR);
+    uint16_t immed = swapVC(fetchPC<uint8_t>(3) & SR_CCR);
     SR = SR | immed;
     advancePC(4);
 }
 
 void ORI_to_SR(uint32_t)
 {
-    uint16_t immed = swapVC(*getPC<uint16_t*>(2) & SR_ALL);
+    uint16_t immed = swapVC(fetchPC<uint16_t>(2) & SR_ALL);
     uint16_t sr = SR;
     uint16_t changed = sr;
     
@@ -248,14 +248,14 @@ void ORI_to_SR(uint32_t)
 
 void ANDI_to_CCR(uint32_t)
 {
-    uint16_t immed = swapVC(*getPC<uint8_t*>(3) & SR_CCR);
+    uint16_t immed = swapVC(fetchPC<uint8_t>(3) & SR_CCR);
     SR = (SR & ~SR_CCR) | (SR & immed);
     advancePC(4);
 }
 
 void ANDI_to_SR(uint32_t)
 {
-    uint16_t immed = swapVC(*getPC<uint16_t*>(2) & SR_ALL);
+    uint16_t immed = swapVC(fetchPC<uint16_t>(2) & SR_ALL);
     uint16_t sr = SR;
     uint16_t changed = sr;
     
@@ -276,14 +276,14 @@ void ANDI_to_SR(uint32_t)
 
 void EORI_to_CCR(uint32_t)
 {
-    uint16_t immed = swapVC(*getPC<uint8_t*>(3) & SR_CCR);
+    uint16_t immed = swapVC(fetchPC<uint8_t>(3) & SR_CCR);
     SR = SR ^ immed;
     advancePC(4);
 }
 
 void EORI_to_SR(uint32_t)
 {
-    uint16_t immed = swapVC(*getPC<uint16_t*>(2) & SR_ALL);
+    uint16_t immed = swapVC(fetchPC<uint16_t>(2) & SR_ALL);
     uint16_t sr = SR;
     uint16_t changed = sr;
     
@@ -305,7 +305,7 @@ void EORI_to_SR(uint32_t)
 template<uint8_t Dn>
 void BTST_IMM_Dn(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 31);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 31);
     advancePC(4);
 
     if (getD<Dn, uint32_t>() & mask) {
@@ -318,7 +318,7 @@ void BTST_IMM_Dn(uint32_t)
 template<uint8_t Dn>
 void BSET_IMM_Dn(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 31);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 31);
     advancePC(4);
     
     if (getD<Dn, uint32_t>() & mask) {
@@ -332,7 +332,7 @@ void BSET_IMM_Dn(uint32_t)
 template<uint8_t Dn>
 void BCLR_IMM_Dn(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 31);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 31);
     advancePC(4);
     
     if (getD<Dn, uint32_t>() & mask) {
@@ -346,7 +346,7 @@ void BCLR_IMM_Dn(uint32_t)
 template<uint8_t Dn>
 void BCHG_IMM_Dn(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 31);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 31);
     advancePC(4);
     
     if (getD<Dn, uint32_t>() & mask) {
@@ -360,7 +360,7 @@ void BCHG_IMM_Dn(uint32_t)
 template<uint8_t Mode, uint8_t Reg> requires (Mode > 1)
 void BTST_IMM_EA(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 7);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 7);
     uint8_t v;
     
     advancePC(4);
@@ -376,7 +376,7 @@ void BTST_IMM_EA(uint32_t)
 template<uint8_t Mode, uint8_t Reg> requires (Mode > 1)
 void BSET_IMM_EA(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 7);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 7);
     advancePC(4);
     
     readModifyWriteEA<Mode, Reg, uint8_t>([&](uint8_t v) -> uint8_t {
@@ -392,7 +392,7 @@ void BSET_IMM_EA(uint32_t)
 template<uint8_t Mode, uint8_t Reg> requires (Mode > 1)
 void BCLR_IMM_EA(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 7);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 7);
     advancePC(4);
     
     readModifyWriteEA<Mode, Reg, uint8_t>([&](uint8_t v) -> uint8_t {
@@ -408,7 +408,7 @@ void BCLR_IMM_EA(uint32_t)
 template<uint8_t Mode, uint8_t Reg> requires (Mode > 1)
 void BCHG_IMM_EA(uint32_t)
 {
-    uint32_t mask = 1 << (*getPC<uint8_t*>(3) & 7);
+    uint32_t mask = 1 << (fetchPC<uint8_t>(3) & 7);
     advancePC(4);
     
     readModifyWriteEA<Mode, Reg, uint8_t>([&](uint8_t v) -> uint8_t {
@@ -539,7 +539,7 @@ void BCHG_REG_Dn(uint32_t)
 template<uint8_t mode>
 void MOVEP(uint32_t opcode)
 {
-    int16_t offset = *getPC<int16_t*>(2);
+    int16_t offset = fetchPC<int16_t>(2);
     int dreg = (opcode >> 9) & 7;
     int areg = opcode & 7;
     
@@ -588,7 +588,7 @@ void MOVES(uint32_t opcode)
         into 8/16/32 bit load from EA or store to EA 
     */
     if (SR & SR_S) {
-        uint16_t opcode2 = *getPC<uint16_t*>(2);
+        uint16_t opcode2 = fetchPC<uint16_t>(2);
         const bool useAn = (opcode2 & 0x8000) != 0;
         const int reg = (opcode2 >> 12) & 7;
         const bool EAtoReg = (opcode2 & 0x0800) == 0;
@@ -605,6 +605,23 @@ void MOVES(uint32_t opcode)
         } else {
             ea = getEA<Mode, Reg, Type>();
         }
+
+#if EMU68_MMU_INTERPRETER
+        const M68KState *ctx = __m68k_state;
+
+        if (EAtoReg) {
+            const Type v = (Type)mmu040_moves_read(ea, sizeof(Type), ctx->SFC);
+
+            if (useAn) {
+                setA<uint32_t>(reg, v);
+            } else {
+                setD<Type>(reg, v);
+            }
+        } else {
+            mmu040_moves_write(ea, sizeof(Type), ctx->DFC, useAn ? getA<uint32_t>(reg) : getD<uint32_t>(reg));
+        }
+        return;
+#endif
 
         if (EAtoReg) {
             if (useAn) {
@@ -636,7 +653,7 @@ void MOVES(uint32_t opcode)
 template<uint8_t Mode, uint8_t Reg, class Type>
 void CAS(uint32_t opcode)
 {
-    uint16_t opcode2 = *getPC<uint16_t*>(2);
+    uint16_t opcode2 = fetchPC<uint16_t>(2);
     uint8_t du = (opcode2 >> 6) & 7;
     uint8_t dc = opcode2 & 7;
 
@@ -686,8 +703,8 @@ void CAS(uint32_t opcode)
 template<class Type>
 void CAS2(uint32_t)
 {
-    uint16_t opcode2 = *getPC<uint16_t*>(2);
-    uint16_t opcode3 = *getPC<uint16_t*>(4);
+    uint16_t opcode2 = fetchPC<uint16_t>(2);
+    uint16_t opcode3 = fetchPC<uint16_t>(4);
 
     advancePC(6);
     commitPC();
@@ -715,6 +732,10 @@ void CAS2(uint32_t)
         (void)result2;
 
         if (ccr2 & SR_Z) {
+#if EMU68_MMU_INTERPRETER
+            mmu040_probe_write(rn1, sizeof(Type));
+            mmu040_probe_write(rn2, sizeof(Type));
+#endif
             /* 68040 stores Du2 first, then Du1 */
             *p2 = getD<Type>(du2);
             *p1 = getD<Type>(du1);
@@ -1031,6 +1052,6 @@ static constexpr std::array<INTERPRET_Function, 4096> buildInsnTable()
     return table;
 }
 
-constexpr auto InsnTable __attribute__((used,aligned(4096),section(".int.jumptable.0"))) = buildInsnTable();
+constexpr auto InsnTable __attribute__((used,aligned(4096),section(INT_JUMPTABLE("0")))) = buildInsnTable();
 
 } // Emu68::M68k::Interpreter::Line0

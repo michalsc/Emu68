@@ -29,8 +29,36 @@ void M68K_SaveContext(struct M68KState* ctx);
 
 }
 #include "RegisterMapping.h"
+#include <emu68/m68k/mmu040.h>
+
+/* The interpreter is compiled twice, the second time for use with 68040 MMU */
+#ifndef EMU68_MMU_INTERPRETER
+#define EMU68_MMU_INTERPRETER 0
+#endif
+
+#if EMU68_MMU_INTERPRETER
+#define INT_JUMPTABLE(line) ".int_mmu.jumptable." line
+#else
+#define INT_JUMPTABLE(line) ".int.jumptable." line
+#endif
 
 namespace Emu68::M68k::Interpreter {
+
+/* Read from the instruction stream */
+template<class Type>
+[[gnu::always_inline]] inline Type fetchPC(int offset = 0)
+{
+#if EMU68_MMU_INTERPRETER
+    const uint32_t addr = PC + offset;
+    if constexpr (sizeof(Type) == 1) {
+        return ((const Type *)mmu040_fetch(addr & ~1, 2))[addr & 1];
+    } else {
+        return *(const Type *)mmu040_fetch(addr, sizeof(Type));
+    }
+#else
+    return *(Type *)(uintptr_t)(PC + offset);
+#endif
+}
 
 /* Few concepts for constraining the templates below */
 template<uint8_t Mode> concept ValidMode  = Mode < 8;
@@ -247,22 +275,22 @@ uint32_t getEA()
             return getA<Reg, uint32_t>();
         }
     } else if constexpr (Mode == 5) {
-        uint32_t addr = getA<Reg, uint32_t>() + *(int16_t *)(uintptr_t)PC;
+        uint32_t addr = getA<Reg, uint32_t>() + fetchPC<int16_t>();
         PC += 2;
         return addr;
     } else if constexpr (Mode == 6) {
         return getExtendedEA<Type>(getA<Reg, uint32_t>());
     } else if constexpr (Mode == 7) {
         if constexpr (Reg == 0) {
-            uint32_t addr = (uint32_t)*(int16_t *)(uintptr_t)PC;
+            uint32_t addr = (uint32_t)fetchPC<int16_t>();
             PC += 2;
             return addr;
         } else if constexpr (Reg == 1) {
-            uint32_t addr = *(uint32_t *)(uintptr_t)PC;
+            uint32_t addr = fetchPC<uint32_t>();
             PC += 4;
             return addr;
         } else if constexpr (Reg == 2) {
-            int16_t off = *(int16_t *)(uintptr_t)PC;
+            int16_t off = fetchPC<int16_t>();
             uint32_t addr = (uint32_t)(uintptr_t)PC + off;
             PC += 2;
             return addr;
@@ -312,11 +340,11 @@ Type loadFromEA()
     } else if constexpr (Mode == 7 && Reg == 4) {
         // immediate: lives inline in the instruction stream, not behind an EA
         if constexpr (sizeof(Type) == 2 || sizeof(Type) == 4) {
-            Type val = *(Type *)(uintptr_t)PC;
+            Type val = fetchPC<Type>();
             PC += sizeof(Type);
             return val;
         } else {
-            Type val = (Type)*(uint16_t *)(uintptr_t)PC; // byte imm still occupies a full word
+            Type val = (Type)fetchPC<uint16_t>(); // byte imm still occupies a full word
             PC += 2;
             return val;
         }

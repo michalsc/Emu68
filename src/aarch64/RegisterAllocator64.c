@@ -306,6 +306,51 @@ void RA_FlushCC(struct TranslatorContext *ctx)
     mod_CC = 0;
 }
 
+/* Was there any 68k state kept in a temporary register only? */
+bool RA_WasDirty(const struct RAState *state)
+{
+    return (state->reg_CC != 0xff && state->mod_CC) ||
+           (state->reg_FPCR != 0xff && state->mod_FPCR) ||
+           (state->reg_FPSR != 0xff && state->mod_FPSR);
+}
+
+/* Store modified state, but keep the temporary registers */
+void RA_SyncState(struct TranslatorContext *ctx)
+{
+    RA_StoreCC(ctx);
+    RA_StoreFPCR(ctx);
+    RA_StoreFPSR(ctx);
+    mod_CC = mod_FPCR = mod_FPSR = 0;
+}
+
+void RA_SaveAllocator(struct RAState *state)
+{
+    state->register_pool = register_pool;
+    state->changed_mask = changed_mask;
+    state->fpu_allocstate = fpu_allocstate;
+    state->reg_CC = reg_CC;
+    state->mod_CC = mod_CC;
+    state->reg_CTX = reg_CTX;
+    state->reg_FPCR = reg_FPCR;
+    state->mod_FPCR = mod_FPCR;
+    state->reg_FPSR = reg_FPSR;
+    state->mod_FPSR = mod_FPSR;
+}
+
+void RA_RestoreAllocator(const struct RAState *state)
+{
+    register_pool = state->register_pool;
+    changed_mask = state->changed_mask;
+    fpu_allocstate = state->fpu_allocstate;
+    reg_CC = state->reg_CC;
+    mod_CC = state->mod_CC;
+    reg_CTX = state->reg_CTX;
+    reg_FPCR = state->reg_FPCR;
+    mod_FPCR = state->mod_FPCR;
+    reg_FPSR = state->reg_FPSR;
+    mod_FPSR = state->mod_FPSR;
+}
+
 int RA_IsCCLoaded()
 {
     return (reg_CC != 0xff);
