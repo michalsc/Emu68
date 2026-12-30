@@ -3,7 +3,6 @@ project(Emu68 VERSION 26.0)
 set(PROJECT_VERSION 26.0)
 
 option(ENABLE_DISASM "Enable disassembler" OFF)
-option(ENABLE_MMU040 "Enable 68040 MMU emulation" ON)
 option(ENABLE_SWD_68K "Enable optional 68k SWD debug/automation agent (BCM2712)" OFF)
 
 include(cmake/verstring.cmake)
@@ -424,12 +423,6 @@ add_link_options(
     -T ${LINKER_SCRIPT}
 )
 
-if(ENABLE_MMU040)
-    add_compile_definitions(EMU68_MMU040=1)
-else()
-    add_compile_definitions(EMU68_MMU040=0)
-endif()
-
 add_compile_options(
     -mbig-endian
     -ffreestanding
@@ -457,16 +450,13 @@ if (CMAKE_COMPILER_IS_GNUCC AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 1
 endif()
 
 # Second copy of the interpreter, used when 68040 MMU is active
-if(ENABLE_MMU040)
 add_library(interpreter_mmu OBJECT ${INTERPRETER_FILES})
 target_compile_definitions(interpreter_mmu PRIVATE EMU68_MMU_INTERPRETER=1 Interpreter=InterpreterMMU)
 target_compile_options(interpreter_mmu PRIVATE -fno-rtti -fno-exceptions)
 target_include_directories(interpreter_mmu PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_BINARY_DIR}/include)
-set(INTERPRETER_MMU_OBJECTS $<TARGET_OBJECTS:interpreter_mmu>)
-endif()
 
 add_executable(Emu68.elf
-    ${INTERPRETER_MMU_OBJECTS}
+    $<TARGET_OBJECTS:interpreter_mmu>
     ${ARCH_FILES}
     ${TARGET_FILES}
     ${BASE_FILES}

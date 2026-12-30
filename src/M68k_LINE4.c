@@ -2251,10 +2251,11 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
                 tmp = RA_AllocARMRegister(ctx);
                 EMIT(ctx, 
                     mov_reg(12, XZR), // <-- leave the JIT loop, MMU may have been turned on
-                    bic_immed(tmp, reg, 30, 16),
-#if !EMU68_MMU040
-                    bic_immed(tmp, tmp, 1, 32 - 15), // Clear E bit, do not allow turning on MMU
-#endif
+                    bic_immed(tmp, reg, 30, 16)
+                );
+                if (!globals.m68k_mmu_enable)
+                    EMIT(ctx, bic_immed(tmp, tmp, 1, 32 - 15)); // Clear E bit, do not allow turning on MMU
+                EMIT(ctx, 
                     strh_offset(ctxreg, tmp, __builtin_offsetof(struct M68KState, TCR))
                 );
                 RA_FreeARMRegister(ctx, tmp);

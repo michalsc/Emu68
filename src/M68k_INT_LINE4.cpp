@@ -538,10 +538,8 @@ void MOVEC(uint32_t opcode)
 #if EMU68_MMU_INTERPRETER
             mmu040_reg_written(cr, old);
 #endif
-#if !EMU68_MMU040
-            /* Do not allow enabling MMU */
-            ctx->TCR &= ~0x8000;
-#endif
+            /* Do not allow enabling MMU if it was not requested by user */
+            if (!globals.m68k_mmu_enable) ctx->TCR &= ~0x8000;
             /* The main loop checks if the MMU was turned on or off */
             if (cr >= 0x003 && cr <= 0x007) ARMCode = 0;
         } else {

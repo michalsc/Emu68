@@ -17,6 +17,7 @@ struct Globals
     bool zorro_disable;
     bool fpu_disable;
     bool ppc_enable;
+    bool m68k_mmu_enable;
     bool scsi_disable;
     bool beamcon0_pal_clear;
     bool beamcon0_pal_set;

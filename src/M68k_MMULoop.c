@@ -26,20 +26,6 @@
 #include "globals.h"
 #include <emu68/m68k/mmu040.h>
 
-#if !EMU68_MMU040
-
-/* Compiled without the MMU: the shadow tables and second copy of the interpreter are never used */
-bool mmu040_update_mode(struct M68KState *)
-{
-    return false;
-}
-
-void mmu040_main_loop(struct M68KState *)
-{
-}
-
-#else
-
 register uint64_t (*ARMCode)() __asm__("x12");
 
 void M68K_LoadContext(struct M68KState *ctx);
@@ -631,5 +617,3 @@ void mmu040_main_loop(struct M68KState *ctx)
             interpreter_loop(ctx);
     }
 }
-
-#endif /* EMU68_MMU040 */

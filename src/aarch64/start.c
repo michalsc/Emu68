@@ -766,6 +766,7 @@ void make_emu68_node()
     dt_add_property(e, "dcache-range-ops", &dcache_range_ops, sizeof(dcache_range_ops));
 
     globals.ppc_enable = !!dt_find_property(e, "enable-ppc");
+    globals.m68k_mmu_enable = !!dt_find_property(e, "enable-m68k-mmu");
     globals.zorro_disable = !!dt_find_property(e, "disable-zorro");
     globals.fpu_disable = !!dt_find_property(e, "disable-fpu");
     globals.fast_page_zero = !!dt_find_property(e, "fast-page-zero");

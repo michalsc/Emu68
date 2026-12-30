@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "globals.h"
 #include <emu68/m68k/mmu040.h>
 
 #define DESC_RESIDENT       2       /* UDT: 2 and 3 are resident */
@@ -45,7 +46,8 @@ bool mmu040_wanted(void)
     const uint32_t protect = MMU040_TTR_E | MMU040_TTR_W;
     const struct M68KState *ctx = __m68k_state;
 
-    if (!EMU68_MMU040)
+    /* Not requested by user? */
+    if (!globals.m68k_mmu_enable)
         return false;
 
     return (ctx->TCR & MMU040_TC_E) ||
