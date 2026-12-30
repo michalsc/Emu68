@@ -1074,7 +1074,9 @@ void FPU_FetchData(struct TranslatorContext *ctx, uint8_t *reg, uint16_t opcode,
 
                         EMIT(ctx, 
                             ldr64_offset(int_reg, 0, 0),
-                            ldr64_offset(int_reg, 1, 8),
+                            /* The last four bytes occupy the high half of x1. */
+                            ldr_offset(int_reg, 1, 8),
+                            lsl64(1, 1, 32),
                         
                             mov64_immed_u16(2, u.u16[3], 0),
                             movk64_immed_u16(2, u.u16[2], 1),
@@ -1163,7 +1165,8 @@ void FPU_FetchData(struct TranslatorContext *ctx, uint8_t *reg, uint16_t opcode,
 
                         EMIT(ctx, 
                             ldur64_offset(int_reg, 0, imm_offset),
-                            ldur64_offset(int_reg, 1, imm_offset + 8),
+                            ldur_offset(int_reg, 1, imm_offset + 8),
+                            lsl64(1, 1, 32),
                         
                             mov64_immed_u16(2, u.u16[3], 0),
                             movk64_immed_u16(2, u.u16[2], 1),
