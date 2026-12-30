@@ -199,8 +199,9 @@ set(OVERLAY_FILES
 
 build_devicetree(OVERLAY_FILES)
 
+# Called from translated code. If an access faults with 68040 MMU active, the calling unit is found by x30
 set_source_files_properties(src/math/96bit.c PROPERTIES COMPILE_FLAGS 
-    "${M68K_SAVED_TEMPS} ${M68K_FIXED_REGS}" ${CONTEXT_RESERVE_FLAGS})
+    "${M68K_SAVED_TEMPS} ${M68K_FIXED_REGS} -ffixed-x30" ${CONTEXT_RESERVE_FLAGS})
 set_source_files_properties(src/math/__rem_pio2_large.c PROPERTIES COMPILE_FLAGS
     "-Wno-error=maybe-uninitialized ${M68K_SAVED_TEMPS} ${M68K_FIXED_REGS}" ${CONTEXT_RESERVE_FLAGS})
 set_source_files_properties(src/math/__rem_pio2.c PROPERTIES COMPILE_FLAGS
