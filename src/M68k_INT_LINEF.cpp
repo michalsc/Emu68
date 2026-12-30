@@ -148,6 +148,12 @@ void FSAVE(uint32_t opcode)
     uint8_t mode = (Mode == DEFAULT_EA) ? ((opcode >> 3) & 7) : Mode;
     uint8_t reg = (Reg == DEFAULT_EA) ? (opcode & 7) : Reg;
 
+    /* FSAVE requires supervisor rights */
+    if (!(SR & SR_S)) {
+        raiseException(VECTOR_PRIVILEGE_VIOLATION, ExceptionFrameFormat::FORMAT_0, 0, 0);
+        return;
+    }
+
     advancePC(2);
     globals.trace_branch_flag = true;
 
@@ -165,6 +171,12 @@ void FRESTORE(uint32_t opcode)
     uint32_t state;
     uint8_t mode = (Mode == DEFAULT_EA) ? ((opcode >> 3) & 7) : Mode;
     uint8_t reg = (Reg == DEFAULT_EA) ? (opcode & 7) : Reg;
+
+    /* FRESTORE requires supervisor rights */
+    if (!(SR & SR_S)) {
+        raiseException(VECTOR_PRIVILEGE_VIOLATION, ExceptionFrameFormat::FORMAT_0, 0, 0);
+        return;
+    }
 
     advancePC(2);
     globals.trace_branch_flag = true;
