@@ -120,11 +120,10 @@ stay available for Emu68's own needs. Don't put your own work on a core.
   a test case.
 - Documentation, tests and build fixes.
 
-## 68040 MMU emulation (this fork)
+## Planned but not open yet
 
-This fork is developing 68040 MMU emulation, following
-`docs/internals/MMU68040-Plan.md`. The original project does not accept
-implementations of it, so don't send this work there.
+68040 MMU emulation is on the long-term roadmap. It needs infrastructure
+that doesn't exist yet, so please don't send implementations of it.
 
 ## Before you start bigger work
 

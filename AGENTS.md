@@ -105,6 +105,13 @@ People who want emulated Amiga hardware can use a full Amiga emulator.
    be added to these cores, so they must stay available for Emu68's own
    use.
 
+## Not now (planned, not open for contributions yet)
+
+- **68040 MMU emulation.** It depends on infrastructure that doesn't
+  exist yet (leaving a JIT block mid-way with register unwinding and PC
+  synchronisation on AArch64 page faults) and on the EL2 design above.
+  PRs implementing it, or parts of it, will not be merged.
+
 ## Ask first (open an issue or discussion before writing code)
 
 - JIT core, register allocator, translator, exception entry/vectors
@@ -113,11 +120,6 @@ People who want emulated Amiga hardware can use a full Amiga emulator.
 - PiStorm protocol / CPLD / FPGA handling
 - New build dependencies, toolchain changes, CI changes
 - Large refactors, reformatting, mass renames
-
-**Exception in this fork (granted by the fork owner):** the 68040 MMU work
-described in `docs/internals/MMU68040-Plan.md` is approved. It may touch the
-areas above as far as the plan requires, without asking again. All other
-rules still apply, including rule 6: the plan uses EL1 only.
 
 ## Welcome without asking
 
