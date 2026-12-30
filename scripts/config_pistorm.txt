@@ -43,7 +43,7 @@ avoid_warnings=2
 # integer - enable only integer scaling factors (x1, x2, x3 etc)
 # type=c790 - use c790 HDMI to CSI adapter instead of framethrower
 # 
-# dtoverlay=unicam,boot,smooth,type=c790
+# dtoverlay=unicam,boot,smooth
 
 # Force HDMI signal even if nothing is connected
 hdmi_force_hotplug=1
