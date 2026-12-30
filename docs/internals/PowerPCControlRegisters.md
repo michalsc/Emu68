@@ -67,7 +67,7 @@ Total time the PowerPC has spent waiting in ``wait`` and ``waitrsv`` instruction
 
 ## JITSIZE - JIT cache size
 
-Total size of the PowerPC JIT cache in bytes. The cache is separate from the M68k one. Its size is set on startup, 64 MB by default, and can be changed with the ``ppc_jit_size`` parameter (in megabytes) of the ``emu68`` overlay.
+Total size of the PowerPC JIT cache in bytes. The cache is separate from the M68k one. Its size is set on startup, 64 MB by default, and can be changed with the ``ppc_jit_size`` parameter (in megabytes) of the ``emu68`` overlay or with ``jit_size`` of the ``ppc`` overlay.
 
 ## JITFREE - JIT cache free
 
