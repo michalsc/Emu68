@@ -1,0 +1,22 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            emu68: emu68 {
+                // OFF BY DEFAULT!
+                // enable-m68k-mmu
+
+                // 64 MB if not given
+                // m68k-jit-size
+            };
+        };
+    };
+
+    __overrides__ {
+        mmu = <&emu68>,"enable-m68k-mmu?";
+        jit_size = <&emu68>,"m68k-jit-size:0";
+    };
+};

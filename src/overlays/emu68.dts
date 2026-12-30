@@ -7,8 +7,9 @@
         __overlay__ {
             emu68: emu68 {
                 args = "";
-                m68k-jit-size = <0x00000040>;
-                ppc-jit-size = <0x00000040>;
+                // No values here, they would overwrite the ones given with m68k or ppc overlay
+                // m68k-jit-size
+                // ppc-jit-size
 
                 // THESE BOOLS ARE OFF BY DEFAULT!
                 // enable-ppc

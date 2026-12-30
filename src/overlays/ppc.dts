@@ -10,4 +10,8 @@
             };
         };
     };
+
+    __overrides__ {
+        jit_size = <&emu68>,"ppc-jit-size:0";
+    };
 };
