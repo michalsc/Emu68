@@ -10,8 +10,9 @@ This document describes how Emu68 emulates the MMU of the MC68040: how it is bui
 configure `mmu.library` for it, and what has been tested so far. It started as a work plan and was rewritten to match
 the code.
 
-The MMU is compiled in by default. The CMake option `ENABLE_MMU040=OFF` leaves it out, together with the second copy of
-the interpreter it needs. `TC.E` cannot be set in such a build.
+The MMU is always compiled in, but it has to be allowed by the user with `dtoverlay=m68k,mmu` in `config.txt`. Without it
+`TC.E` cannot be set and the TTRs have no effect. Memory for the shadow tables is allocated when the MMU is turned on for
+the first time.
 
 ## 1. Scope
 
@@ -34,7 +35,8 @@ The code keeps to these rules:
 3. A shadow entry never allows more than the 68040 tables did when it was made.
 4. Shadow tables can be dropped at any time. They are filled again on demand.
 5. Only CPU core 0, which runs the 68k code, uses the shadow tables. All other cores stay on the main map.
-6. Everything runs at EL1. EL2 is not used.
+6. Everything runs at EL1. EL2 is not used, it stays reserved: a later version may use two translation stages, EL2 for the
+   memory layout of Emu68 and PiStorm, EL1 for the translated 68040 tables.
 
 ## 2. Overview
 
