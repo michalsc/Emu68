@@ -19,16 +19,18 @@
 
 __attribute__((aligned(4096)))
 #include "./emu68rom.h"
-#include "./devicetree.resource.h"
-#include "./unicam.resource.h"
-#include "./brcm-sdhc.device.h"
-#include "./brcm-emmc.device.h"
-#include "./68040.library.h"
-#include "./mailbox.resource.h"
-#include "./powerpc.library.h"
-#include "./gic400.library.h"
-#include "./arm-intc.library.h"
-#include "./cma.resource.h"
+
+/* Generated from binaries in the modules directory */
+#include "devicetree.resource.h"
+#include "unicam.resource.h"
+#include "brcm-sdhc.device.h"
+#include "brcm-emmc.device.h"
+#include "68040.library.h"
+#include "mailbox.resource.h"
+#include "powerpc.library.h"
+#include "gic400.library.h"
+#include "arm-intc.library.h"
+#include "cma.resource.h"
 
 static struct { 
     void *rom_base;

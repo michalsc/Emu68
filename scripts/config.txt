@@ -2,7 +2,7 @@
 # Select the Emu68 kernel. If you want RasPi firmware to select a kernel for you depending on the
 # target architecture, then rename 64-bit Emu68.img to kernel8.img and 32-bit Emu68.img to kernel.img
 
-kernel=Emu68.img
+kernel=@KERNEL_NAME@
 disable_splash=1
 arm_64bit=1
 enable_gic=0

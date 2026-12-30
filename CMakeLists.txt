@@ -293,8 +293,10 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
             install(FILES ${CMAKE_BINARY_DIR}/scripts/config.txt DESTINATION .)
             install(FILES ${CMAKE_SOURCE_DIR}/documentation/overlays.md DESTINATION overlays/)
         else()
-            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION .)
-            install(FILES ${CMAKE_SOURCE_DIR}/scripts/config.txt DESTINATION .)
+            set(KERNEL_NAME Emu68-raspi.img.gz)
+            configure_file(scripts/config.txt scripts/config.txt @ONLY)
+            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME ${KERNEL_NAME})
+            install(FILES ${CMAKE_BINARY_DIR}/scripts/config.txt DESTINATION .)
         endif()
         add_compile_definitions(RASPI)
     elseif(${TARGET} STREQUAL "bcm2712")
@@ -325,8 +327,10 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
             install(FILES ${CMAKE_SOURCE_DIR}/firmware/pistorm/firmware_ps32_bcm2712.LICENSE.txt DESTINATION . RENAME PiStorm_Firmware.LICENSE.txt)
             install(FILES ${CMAKE_SOURCE_DIR}/documentation/overlays.md DESTINATION overlays/)
         else()
-            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION .)
-            install(FILES ${CMAKE_SOURCE_DIR}/scripts/config.txt DESTINATION .)
+            set(KERNEL_NAME Emu68-raspi5.img.gz)
+            configure_file(scripts/config.txt scripts/config.txt @ONLY)
+            install(FILES ${CMAKE_BINARY_DIR}/Emu68.img.gz DESTINATION . RENAME ${KERNEL_NAME})
+            install(FILES ${CMAKE_BINARY_DIR}/scripts/config.txt DESTINATION .)
         endif()
         add_compile_definitions(RASPI BCM2712)
         if(ENABLE_SWD_68K)
@@ -353,6 +357,20 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
 else()
     message(FATAL_ERROR "Wrong target machine specified: ${TARGET}")
 endif()
+
+# m68k modules. PiStorm variants embed them in the Z3 ROM board, for all others they are installed as separate files
+set(BOARD_MODULES
+    68040.library
+    arm-intc.library
+    brcm-emmc.device
+    brcm-sdhc.device
+    cma.resource
+    devicetree.resource
+    gic400.library
+    mailbox.resource
+    powerpc.library
+    unicam.resource
+)
 
 if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
     message("-- Selected variant: ${VARIANT}")
@@ -391,9 +409,17 @@ if (${VARIANT} IN_LIST SUPPORTED_VARIANTS)
                 src/boards/z2ram.c
                 src/boards/emu68rom.c
             )
+
+            foreach(MODULE ${BOARD_MODULES})
+                bin_to_header(${CMAKE_SOURCE_DIR}/modules/${MODULE})
+            endforeach()
         else()
             message(FATAL_ERROR "PiStorm variants are supported on raspi targets, only.")
         endif()
+    else()
+        foreach(MODULE ${BOARD_MODULES})
+            install(FILES ${CMAKE_SOURCE_DIR}/modules/${MODULE} DESTINATION modules/)
+        endforeach()
     endif()
 else()
     message(FATAL_ERROR "Wrong variant selected: ${VARIANT}")
@@ -471,6 +497,12 @@ elseif(${TARGET} STREQUAL "raspi64" AND ${VARIANT} STREQUAL "pistorm")
         firmware_ps32.bin.gz_header
         firmware_ps32_stealth.bin.gz_header
     )
+endif()
+
+if(${VARIANT} STREQUAL "pistorm" OR ${VARIANT} STREQUAL "pistorm-classic")
+    foreach(MODULE ${BOARD_MODULES})
+        add_dependencies(Emu68.elf ${MODULE}_header)
+    endforeach()
 endif()
 
 # Disable exceptions and RTTI for all C++ files

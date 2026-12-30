@@ -87,7 +87,7 @@ People who want emulated Amiga hardware can use a full Amiga emulator.
 5. **Drivers are pure 68k code.** Drivers for Raspberry Pi hardware (or
    other future platforms) are welcome as long as they are ordinary
    AmigaOS 680x0 code that talks to the real hardware, like the existing
-   drivers (see the Emu68-tools repository, embedded via `src/boards/`).
+   drivers (see the Emu68-tools repository, embedded from `modules/`).
    The SD card, for example, is used as a hard drive through a 68k device
    driver.
 6. **EL2 is reserved.** Emu68 runs at EL1. The only EL2 code at present
