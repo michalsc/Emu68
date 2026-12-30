@@ -768,6 +768,15 @@ static void FPU_RoundToSingle(struct TranslatorContext *ctx, uint8_t reg)
     );
 }
 
+/* Begin of cache maintenance instruction. It is privileged, unless it is allowed in user mode, too */
+static void EMIT_BeginCacheOp(struct TranslatorContext *ctx, struct SupervisorCheck *check)
+{
+    if (globals.user_cache_ops)
+        check->sc_Branch = NULL;
+    else
+        EMIT_BeginSupervisor(ctx, check);
+}
+
 /*
     FMOVEM.X with the register list in a data register. The address is counted in a temporary register and written
     back at the end. In predecrement mode bit 0 of the list is FP0, otherwise it is FP7.
@@ -5258,6 +5267,10 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         uint8_t tmp = -1;
         ext_count = 0;
         uint32_t *tmp_ptr;
+        struct SupervisorCheck check;
+
+        EMIT_BeginSupervisor(ctx, &check);
+
         uint8_t fpcr = RA_ModifyFPCR(ctx);
         uint8_t fpsr = RA_ModifyFPSR(ctx);
 
@@ -5308,6 +5321,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
         ctx->tc_M68kCodePtr += ext_count;
         EMIT_FlushPC(ctx);
+        EMIT_EndSupervisor(ctx, &check);
     }
     /* FSAVE */
     else if ((opcode & ~0x3f) == 0xf300 && 
@@ -5315,6 +5329,10 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
              (opcode & 0x38) != 0x18 &&
              (opcode & 0x3f) <= 0x39)
     {
+        struct SupervisorCheck check;
+
+        EMIT_BeginSupervisor(ctx, &check);
+
         uint8_t tmp = RA_AllocARMRegister(ctx);
         
         ext_count = 0;
@@ -5326,6 +5344,7 @@ uint32_t EMIT_FPU(struct TranslatorContext *ctx)
 
         EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
         ctx->tc_M68kCodePtr += ext_count;
+        EMIT_EndSupervisor(ctx, &check);
     }
     else
     {
@@ -5349,12 +5368,16 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
     {
         return EMIT_FPU(ctx);
     }
-    /* PFLUSHA or PTEST - ignore */
+    /* PFLUSHA or PTEST - ignore in supervisor mode */
     else if ((opcode & 0xffe0) == 0xf500 || (opcode & 0xffd8) == 0xf548)
     {
+        struct SupervisorCheck check;
+
+        EMIT_BeginSupervisor(ctx, &check);
         EMIT(ctx, nop());
         ctx->tc_M68kCodePtr += 1;
         EMIT_AdvancePC(ctx, 2);
+        EMIT_EndSupervisor(ctx, &check);
     }
     /* MOVE16 (Ax)+, (Ay)+ */
     else if ((opcode & 0xfff8) == 0xf620) // && (opcode2 & 0x8fff) == 0x8000) <- don't test! Real m68k ignores that bit!
@@ -5468,6 +5491,10 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
      * Data cache only, translated code is untouched, so translation continues. */
     else if ((opcode & 0xff00) == 0xf400 && (opcode & 0x0018) == 0 && (opcode & 0x00c0) == 0x40)
     {
+        struct SupervisorCheck check;
+
+        EMIT_BeginCacheOp(ctx, &check);
+
         uint8_t reg_An = RA_MapM68kRegister(ctx, 8 + (opcode & 7));
         uint8_t reg_len = RA_MapM68kRegister(ctx, (opcode2 >> 12) & 7);  /* Dn = length */
         uint8_t base = RA_AllocARMRegister(ctx);
@@ -5507,6 +5534,7 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
         ctx->tc_M68kCodePtr += 2;
         insn_consumed = 1;
         EMIT_AdvancePC(ctx, 4);
+        EMIT_EndSupervisor(ctx, &check);
     }
     /* CINV */
     else if ((opcode & 0xff20) == 0xf400 && (opcode & 0x0018) != 0)
@@ -5514,8 +5542,10 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
         uint8_t tmp = 0xff;
         uint8_t tmp2 = 0xff;
         uint8_t reg_An = RA_MapM68kRegister(ctx, 8 + (opcode & 7));
+        struct SupervisorCheck check;
 
         EMIT_FlushPC(ctx);
+        EMIT_BeginCacheOp(ctx, &check);
 
         /* Invalidating data cache? */
         if (opcode & 0x40) {
@@ -5615,6 +5645,7 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
         insn_consumed = 1;
 
         EMIT(ctx, add_immed(REG_PC, REG_PC, 2));
+        EMIT_EndSupervisor(ctx, &check);
 
         /* Cache flushing is context synchronizing. Stop translating code here */
         EMIT(ctx, 
@@ -5628,8 +5659,10 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
         uint8_t tmp = 0xff;
         uint8_t tmp2 = 0xff;
         uint8_t reg_An = RA_MapM68kRegister(ctx, 8 + (opcode & 7));
+        struct SupervisorCheck check;
 
         EMIT_FlushPC(ctx);
+        EMIT_BeginCacheOp(ctx, &check);
 
         /* Flush data cache? */
         if (opcode & 0x40) {
@@ -5730,6 +5763,7 @@ uint32_t EMIT_lineF(struct TranslatorContext *ctx)
         insn_consumed = 1;
 
         EMIT(ctx, add_immed(REG_PC, REG_PC, 2));
+        EMIT_EndSupervisor(ctx, &check);
 
         /* Cache is context synchronizing. Break up here! */
         EMIT(ctx, 

@@ -2979,23 +2979,15 @@ uint32_t EMIT_MOVEP(struct TranslatorContext *ctx, uint16_t opcode)
 
 uint32_t EMIT_MOVES(struct TranslatorContext *ctx, uint16_t opcode)
 {
-    uint8_t cc = RA_GetCC(ctx);
     uint8_t size = (opcode >> 6) & 3;
     uint16_t opcode2 = cache_read_16(ICACHE, (uintptr_t)ctx->tc_M68kCodePtr);
-    uint32_t *tmp;
-    uint32_t *tmp_priv;
+    struct SupervisorCheck check;
     uint8_t ext_count = 1;
     uint8_t reg = RA_MapM68kRegister(ctx, opcode2 >> 12);
     
     size = size == 0 ? 1 : size == 1 ? 2 : 4;
 
-    EMIT_FlushPC(ctx);
-
-    /* Test if supervisor mode is active */
-    EMIT(ctx, ands_immed(31, cc, 1, 32 - SRB_S));
-
-    /* Branch to exception if not in supervisor */
-    tmp_priv = ctx->tc_CodePtr++;
+    EMIT_BeginSupervisor(ctx, &check);
 
     // Transfer from Register to EA
     if (opcode2 & (1 << 11)) {
@@ -3058,23 +3050,10 @@ uint32_t EMIT_MOVES(struct TranslatorContext *ctx, uint16_t opcode)
 
     RA_FreeARMRegister(ctx, reg);
 
-    EMIT(ctx, add_immed(REG_PC, REG_PC, 2 * (ext_count + 1)));
-
-    tmp = ctx->tc_CodePtr++;
-
-    *tmp_priv = b_cc(A64_CC_EQ, ctx->tc_CodePtr - tmp_priv);
-    EMIT_Exception(ctx, VECTOR_PRIVILEGE_VIOLATION, 0);
-
+    EMIT_AdvancePC(ctx, 2 * (ext_count + 1));
     ctx->tc_M68kCodePtr += ext_count;
 
-    RA_FreeARMRegister(ctx, reg);
-
-    *tmp = b_cc(A64_CC_AL, ctx->tc_CodePtr - tmp);
-    EMIT(ctx, 
-        (uint32_t)(uintptr_t)tmp,
-        1, 0,
-        INSN_TO_LE(0xfffffffe)
-    );
+    EMIT_EndSupervisor(ctx, &check);
 
     return 1;
 }
@@ -3310,12 +3289,12 @@ static struct OpcodeDef InsnTable[4096] = {
 	[07610 ... 07617] = { EMIT_MOVEP, NULL, 0, 0, 2, 0, 2 },
 	[07710 ... 07717] = { EMIT_MOVEP, NULL, 0, 0, 2, 0, 4 },
 
-	[07020 ... 07047] = { EMIT_MOVES, NULL, SR_S, 0, 2, 0, 1 },
-	[07050 ... 07071] = { EMIT_MOVES, NULL, SR_S, 0, 2, 1, 1 },
-	[07120 ... 07147] = { EMIT_MOVES, NULL, SR_S, 0, 2, 0, 2 },
-	[07150 ... 07171] = { EMIT_MOVES, NULL, SR_S, 0, 2, 1, 2 },
-	[07220 ... 07247] = { EMIT_MOVES, NULL, SR_S, 0, 2, 0, 4 },
-	[07250 ... 07271] = { EMIT_MOVES, NULL, SR_S, 0, 2, 1, 4 },
+	[07020 ... 07047] = { EMIT_MOVES, NULL, SR_ALL, 0, 2, 0, 1 },
+	[07050 ... 07071] = { EMIT_MOVES, NULL, SR_ALL, 0, 2, 1, 1 },
+	[07120 ... 07147] = { EMIT_MOVES, NULL, SR_ALL, 0, 2, 0, 2 },
+	[07150 ... 07171] = { EMIT_MOVES, NULL, SR_ALL, 0, 2, 1, 2 },
+	[07220 ... 07247] = { EMIT_MOVES, NULL, SR_ALL, 0, 2, 0, 4 },
+	[07250 ... 07271] = { EMIT_MOVES, NULL, SR_ALL, 0, 2, 1, 4 },
 };
 
 uint32_t EMIT_line0(struct TranslatorContext *ctx)

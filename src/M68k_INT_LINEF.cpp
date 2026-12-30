@@ -1290,8 +1290,8 @@ template<CacheOp Op>
 /* CINV - cache invalidate */
 void CINV(uint32_t opcode)
 {
-    /* CINV requires supervisor rights */
-    if (SR & SR_S) {
+    /* CINV requires supervisor rights, unless cache maintenance is allowed in user mode */
+    if ((SR & SR_S) || globals.user_cache_ops) {
         const bool data_cache = (opcode & (1 << 6)) != 0;
         const bool insn_cache = (opcode & (1 << 7)) != 0;
         const int scope = (opcode >> 3) & 3;
@@ -1356,8 +1356,8 @@ void CINV(uint32_t opcode)
 /* CPUSH - cache flush and invalidate */
 void CPUSH(uint32_t opcode)
 {
-    /* CPUSH requires supervisor rights */
-    if (SR & SR_S) {
+    /* CPUSH requires supervisor rights, unless cache maintenance is allowed in user mode */
+    if ((SR & SR_S) || globals.user_cache_ops) {
         const bool data_cache = (opcode & (1 << 6)) != 0;
         const bool insn_cache = (opcode & (1 << 7)) != 0;
         const int scope = (opcode >> 3) & 3;
@@ -1458,6 +1458,12 @@ void CACHE_DMA_RANGE(uint32_t opcode)
     const bool word_length = (opcode2 & (1 << 11)) == 0;
     const bool no_invalidate = (opcode2 & (1 << 10)) != 0;
     const bool no_sync = (opcode2 & (1 << 9)) != 0;
+
+    /* The same rights as for CINV and CPUSH */
+    if (!(SR & SR_S) && !globals.user_cache_ops) {
+        raiseException(VECTOR_PRIVILEGE_VIOLATION, ExceptionFrameFormat::FORMAT_0, 0, 0);
+        return;
+    }
 
     advancePC(4);
     commitPC();

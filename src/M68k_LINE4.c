@@ -1134,13 +1134,9 @@ static uint32_t EMIT_MOVEfromSR(struct TranslatorContext *ctx, uint16_t opcode)
 {
     uint8_t cc = RA_ModifyCC(ctx);
     uint8_t ext_words = 0;
-    uint32_t *tmpptr;
+    struct SupervisorCheck check;
 
-    EMIT_FlushPC(ctx);
-
-    /* Test if supervisor mode is active */
-    EMIT(ctx, ands_immed(31, cc, 1, 32 - SRB_S));
-    tmpptr = ctx->tc_CodePtr++;
+    EMIT_BeginSupervisor(ctx, &check);
 
     uint8_t tmp_cc = RA_AllocARMRegister(ctx);
 
@@ -1154,22 +1150,10 @@ static uint32_t EMIT_MOVEfromSR(struct TranslatorContext *ctx, uint16_t opcode)
 
     RA_FreeARMRegister(ctx, tmp_cc);
 
-    *tmpptr = b_cc(A64_CC_EQ, 2 + ctx->tc_CodePtr - tmpptr);
-
-    EMIT(ctx, add_immed(REG_PC, REG_PC, 2 * (ext_words + 1)));
-    tmpptr = ctx->tc_CodePtr++;
-
-    /* No supervisor. Update USP, generate exception */
-    EMIT_Exception(ctx, VECTOR_PRIVILEGE_VIOLATION, 0);
-    
-    *tmpptr = b_cc(A64_CC_AL, ctx->tc_CodePtr - tmpptr);
-    EMIT(ctx, 
-        (uint32_t)(uintptr_t)tmpptr,
-        1, 0,
-        INSN_TO_LE(0xfffffffe)
-    );
-
+    EMIT_AdvancePC(ctx, 2 * (ext_words + 1));
     ctx->tc_M68kCodePtr += ext_words;
+
+    EMIT_EndSupervisor(ctx, &check);
 
     return 1;
 }
@@ -2056,8 +2040,9 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
     uint8_t tmp = 0xff;
     uint8_t tmp2 = 0xff;
     uint8_t sp = 0xff;
-    uint32_t *tmpptr;
+    struct SupervisorCheck check;
     int illegal = 0;
+    int end_unit = 0;
     union {
         uint16_t u16[4];
         uint64_t u64;
@@ -2065,15 +2050,26 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
 
     ctx->tc_M68kCodePtr += 1;
     EMIT_FlushPC(ctx);
-
-    /* If supervisor is not active, put an exception here */
-    tmpptr = ctx->tc_CodePtr++;
-    EMIT_Exception(ctx, VECTOR_PRIVILEGE_VIOLATION, 0);
-    *tmpptr = tbnz(cc, SRB_S, 1 + ctx->tc_CodePtr - tmpptr);
-    tmpptr = ctx->tc_CodePtr++;
+    EMIT_BeginSupervisor(ctx, &check);
 
     if (dr)
     {
+        /* Registers which control cache, JIT, debug output or MMU have an effect on translation, end the unit there */
+        switch (opcode2 & 0xfff)
+        {
+            case 0x000: // SFC
+            case 0x001: // DFC
+            case 0x800: // USP
+            case 0x801: // VBR
+            case 0x803: // MSP
+            case 0x804: // ISP
+            case 0x805: // MMUSR
+                break;
+            default:
+                end_unit = 1;
+                break;
+        }
+
         switch (opcode2 & 0xfff)
         {
             case 0x000: // SFC
@@ -2563,29 +2559,24 @@ static uint32_t EMIT_MOVEC(struct TranslatorContext *ctx, uint16_t opcode)
     }
 
     if (!illegal) {
-        EMIT(ctx, add_immed(REG_PC, REG_PC, 4));
+        EMIT_AdvancePC(ctx, 4);
     }
 
-    *tmpptr = b(ctx->tc_CodePtr - tmpptr);
+    EMIT_EndSupervisor(ctx, &check);
 
-    EMIT(ctx, INSN_TO_LE(0xffffffff));
+    if (illegal || end_unit) {
+        EMIT(ctx, INSN_TO_LE(0xffffffff));
+    }
 
     return 1;
 }
 
 static uint32_t EMIT_MOVEUSP(struct TranslatorContext *ctx, uint16_t opcode)
 {
-    uint32_t *tmp;
-    uint8_t cc = RA_ModifyCC(ctx);
     uint8_t an = RA_MapM68kRegister(ctx, 8 + (opcode & 7));
+    struct SupervisorCheck check;
 
-    EMIT_FlushPC(ctx);
-
-    /* If supervisor is not active, put an exception here */
-    tmp = ctx->tc_CodePtr++;
-    EMIT_Exception(ctx, VECTOR_PRIVILEGE_VIOLATION, 0);
-    *tmp = tbnz(cc, SRB_S, 1 + ctx->tc_CodePtr - tmp);
-    tmp = ctx->tc_CodePtr++;
+    EMIT_BeginSupervisor(ctx, &check);
 
     if (opcode & 8)
     {
@@ -2597,11 +2588,9 @@ static uint32_t EMIT_MOVEUSP(struct TranslatorContext *ctx, uint16_t opcode)
         EMIT(ctx, mov_reg_to_simd(REG_USP, an));
     }
 
-    EMIT(ctx, add_immed(REG_PC, REG_PC, 2));
+    EMIT_AdvancePC(ctx, 2);
 
-    *tmp = b(ctx->tc_CodePtr - tmp);
-
-    EMIT(ctx, INSN_TO_LE(0xffffffff));
+    EMIT_EndSupervisor(ctx, &check);
 
     return 1;
 }

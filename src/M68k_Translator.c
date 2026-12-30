@@ -706,6 +706,7 @@ static uint32_t EmitINSN_MMU(struct TranslatorContext *ctx)
     const int32_t saved_pc_rel = _pc_rel;
     const uint32_t saved_FPIAR = val_FPIAR;
     const uint16_t saved_depth = ReturnStackDepth;
+    const bool saved_supervisor = ctx->tc_SupervisorChecked;
     uint16_t *saved_stack[RTSTACK_SIZE];
     struct RAState saved_ra;
     uint32_t save_mask = 0;
@@ -848,6 +849,7 @@ static uint32_t EmitINSN_MMU(struct TranslatorContext *ctx)
             reg_Load96 = saved_Load96;
             reg_Save96 = saved_Save96;
             ReturnStackDepth = saved_depth;
+            ctx->tc_SupervisorChecked = saved_supervisor;
             for (int i = 0; i < saved_depth; i++)
                 ReturnStack[i] = saved_stack[i];
             mmu040_jit_fetch_failed = 0;
@@ -862,6 +864,7 @@ static uint32_t EmitINSN_MMU(struct TranslatorContext *ctx)
             reg_Load96 = saved_Load96;
             reg_Save96 = saved_Save96;
             ReturnStackDepth = saved_depth;
+            ctx->tc_SupervisorChecked = saved_supervisor;
         }
     }
 
@@ -944,6 +947,7 @@ static inline uintptr_t M68K_Translate(struct TranslatorContext *ctx)
     ctx->tc_CodePtr = ctx->tc_CodeStart;
     ctx->tc_OrigM68kCodePtr = ctx->tc_M68kCodeStart;
     ctx->tc_M68kCodePtr = ctx->tc_M68kCodeStart;
+    ctx->tc_SupervisorChecked = false;
 
     uint16_t *last_rev_jump = (uint16_t *)0xffffffff;
 

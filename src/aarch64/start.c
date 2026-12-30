@@ -767,6 +767,11 @@ void make_emu68_node()
 
     globals.ppc_enable = !!dt_find_property(e, "enable-ppc");
     globals.m68k_mmu_enable = !!dt_find_property(e, "enable-m68k-mmu");
+    /*
+        Real CPU allows cache maintenance in supervisor mode only, but until now Emu68 did not test it. Keep that for
+        the time being. The next step is to allow it only if requested by user, then this exception will be removed.
+    */
+    globals.user_cache_ops = true;
     globals.zorro_disable = !!dt_find_property(e, "disable-zorro");
     globals.fpu_disable = !!dt_find_property(e, "disable-fpu");
     globals.fast_page_zero = !!dt_find_property(e, "fast-page-zero");
