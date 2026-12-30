@@ -98,9 +98,9 @@ int addis(PPCTranslatorContext* tc, uint32_t opcode)
         /* If next opcode is ori or addi to the same register, then it is a load immediate */
         uint32_t opcode2 = cache_read_32(ICACHE, (uint32_t)(uintptr_t)(tc->getPC() + 1));
         uint32_t expected = (rd << 21) | (rd << 16);
-        /* Check if ori or addi */
-        if ((opcode2 & 0xffff0000) == (expected | (24 << 26)) ||     // This is ori
-            (opcode2 & 0xffff8000) == (expected | (14 << 26)))       // This is addi, must be positive, thus test bit 15 too
+        /* ADDI with rA = 0 loads its immediate independently of the preceding ADDIS. */
+        if ((opcode2 & 0xffff0000) == (expected | (24 << 26)) ||
+            (rd != 0 && (opcode2 & 0xffff8000) == (expected | (14 << 26))))
         {
             tc->emitLoadImmediate(arm_rd, (opcode << 16) | (opcode2 & 0xffff));
             tc->advancePC(8);
