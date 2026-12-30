@@ -37,7 +37,7 @@
 #define JC2B_INT_FROM_PPC               30
 #define JC2F_INT_FROM_PPC               (1 << JC2B_INT_FROM_PPC)
 #define JC2B_CAUSE_PPCINT               31
-#define JC2F_CAUSE_PPCINT               (1 << JC2F_CAUSE_PPCINT)
+#define JC2F_CAUSE_PPCINT               (1u << JC2B_CAUSE_PPCINT)
 
 #define DCB_VERBOSE 0
 #define DCB_VERBOSE_MASK 0x3
