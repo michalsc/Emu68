@@ -860,18 +860,8 @@ uint32_t EMIT_ORI_TO_SR(struct TranslatorContext *ctx, uint16_t opcode)
         ands_immed(31, changed, 2, 32 - SRB_T0),
         csel64(12, 12, 31, A64_CC_EQ),
 
-        /* Skip switching ISP/MSP if not changed */
-        tbz(changed, SRB_M, 7),
-
-        /* Swap ISP/MSP */
-        tbz(cc, SRB_M, 4),
-        
-        // M is not set now, Store MSP, load ISP
-        mov_reg_to_simd(REG_MSP, sp),
-        mov_simd_to_reg(sp, REG_ISP),
-        b(3),
-
-        // M is set now, store ISP, load MSP
+        /* ORI can only change M from 0 to 1. Save ISP and load MSP. */
+        tbz(changed, SRB_M, 3),
         mov_reg_to_simd(REG_ISP, sp),
         mov_simd_to_reg(sp, REG_MSP),
 
