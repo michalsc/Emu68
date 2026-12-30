@@ -2927,6 +2927,7 @@ static uint32_t EMIT_MOVEM(struct TranslatorContext *ctx, uint16_t opcode)
     {
         uint8_t base = 0xff;
         uint8_t offset = 0;
+        uint8_t base_updated = 0;
 
         EMIT_LoadFromEffectiveAddress(ctx, 0, &base, opcode & 0x3f, &ext_words, 0, NULL);
 
@@ -2955,10 +2956,12 @@ static uint32_t EMIT_MOVEM(struct TranslatorContext *ctx, uint16_t opcode)
                     if (rt1 == 0xff)
                         rt1 = reg;
                     else {
-                        if (block_size == 8 && (opcode & 0x38) == 0x18)
+                        if (block_size == 8 && (opcode & 0x38) == 0x18) {
                             EMIT(ctx, ldp_postindex(base, rt1, reg, 8));
-                        else 
+                            base_updated = 1;
+                        } else {
                             EMIT(ctx, ldp(base, rt1, reg, offset));
+                        }
                         offset += 8;
                         rt1 = 0xff;
                     }
@@ -2975,8 +2978,8 @@ static uint32_t EMIT_MOVEM(struct TranslatorContext *ctx, uint16_t opcode)
             EMIT(ctx, ldr_offset(base, rt1, offset));
         }
 
-        /* Post-increment mode? Increase the base now */
-        if ((opcode & 0x38) == 0x18 && !(block_size == 8 && size))
+        /* A pair containing the base register skips LDP and still needs writeback. */
+        if ((opcode & 0x38) == 0x18 && !base_updated)
         {
             EMIT(ctx, add_immed(base, base, block_size));
             RA_SetDirtyM68kRegister(ctx, (opcode & 7) + 8);
