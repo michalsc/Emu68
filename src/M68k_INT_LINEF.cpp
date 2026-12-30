@@ -577,9 +577,9 @@ bool FGETEXP(uint32_t opcode, uint32_t opcode2)
         int exponent;
         double mantissa;
 
-        /* Zero and NaN are returned unchanged, infinity gives NaN */
-        if (value == 0.0 || isnan(value)) { return value; }
-        if (__builtin_isinf(value)) { return value - value; }
+        /* Preserve signed zero and quiet signalling NaNs as the JIT does. */
+        if (value == 0.0) { return value; }
+        if (!__builtin_isfinite(value)) { return value - value; }
 
         splitFP(value, exponent, mantissa);
         return exponent;
@@ -593,9 +593,9 @@ bool FGETMAN(uint32_t opcode, uint32_t opcode2)
         int exponent;
         double mantissa;
 
-        /* Zero and NaN are returned unchanged, infinity gives NaN */
-        if (value == 0.0 || isnan(value)) { return value; }
-        if (__builtin_isinf(value)) { return value - value; }
+        /* Preserve signed zero and quiet signalling NaNs as the JIT does. */
+        if (value == 0.0) { return value; }
+        if (!__builtin_isfinite(value)) { return value - value; }
 
         splitFP(value, exponent, mantissa);
         return mantissa;
