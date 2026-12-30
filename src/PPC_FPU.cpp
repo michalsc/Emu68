@@ -19,6 +19,61 @@
 
 namespace Emu68::PPC::Emit {
 
+FPUCheck::FPUCheck(PPCTranslatorContext *t) : tc(t)
+{
+    if (!tc->tc_FPUChecked)
+    {
+        GPR ctx = tc->getCTX();
+        GPR tmp = GPR::allocate();
+
+        /* SRR0 of the exception is this instruction */
+        tc->flushPC();
+
+        /* MSR[FP] is bit 13 (0x2000): raise FP unavailable when it is clear */
+        tc->emit({
+            ldr_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR)),
+            tbz(tmp, 13, 0)
+        });
+
+        fixup_type = FIXUP_TBZ;
+        fixup_location = tc->tc_CodePtr - 1;
+
+        uint32_t *exit_code_start = tc->save();
+        tc->emitException(0x800);
+        uint32_t *exit_code_end = tc->restore();
+        std::size_t exception_size = exit_code_end - exit_code_start;
+
+        uint32_t *exception_data = new uint32_t[exception_size];
+        exception = std::span<uint32_t>(exception_data, exception_size);
+
+        for (size_t i=0; i < exception_size; i++) {
+            exception_data[i] = tc->tc_CodePtr[i];
+        }
+
+        tc->tc_FPUChecked = true;
+    }
+}
+
+FPUCheck::~FPUCheck()
+{
+    if (!exception.empty())
+    {
+        tc->emit(exception);
+
+        uint32_t *exit_code_end = tc->tc_CodePtr;
+
+        tc->emit({
+            (uint32_t)(exit_code_end - fixup_location),
+            fixup_type,
+            1,
+            (uint32_t)(exception.size()),
+            INSN_TO_LE(MARKER_EXIT_BLOCK)
+        });
+
+        delete exception.data();
+    }
+}
+
 #if PPC_NAN_PROPAGATION
 /*
     If the result is a NaN, PowerPC returns the first NaN operand (frA, frB, frC) made quiet, or the default NaN
@@ -122,6 +177,8 @@ static int arithmetic(PPCTranslatorContext *tc, Opcode opcode, uint32_t (*op)(ui
     /* Sanity check */
     if (opcode.illegal(mul ? 0x0000f800 : 0x000007c0)) return -1;
 
+    FPUCheck fc(tc);
+
     uint8_t rd = opcode.u8(6, 10);
     uint8_t ra = opcode.u8(11, 15);
     uint8_t rb = mul ? opcode.u8(21, 25) : opcode.u8(16, 20);
@@ -151,6 +208,8 @@ static int arithmetic(PPCTranslatorContext *tc, Opcode opcode, uint32_t (*op)(ui
 /* frD = frA * frC + frB, or - frB. fnmadd and fnmsub negate the result, not the operands */
 static int multiplyAdd(PPCTranslatorContext *tc, Opcode opcode, bool subtract, bool negate, bool single)
 {
+    FPUCheck fc(tc);
+
     uint8_t rd = opcode.u8(6, 10);
     uint8_t ra = opcode.u8(11, 15);
     uint8_t rb = opcode.u8(16, 20);
@@ -191,6 +250,8 @@ static int unary(PPCTranslatorContext *tc, Opcode opcode, uint32_t illegal, void
 {
     /* Sanity check */
     if (opcode.illegal(illegal)) return -1;
+
+    FPUCheck fc(tc);
 
     uint8_t rd = opcode.u8(6, 10);
     uint8_t rb = opcode.u8(16, 20);
@@ -241,6 +302,8 @@ static int setFPSCRBit(PPCTranslatorContext *tc, Opcode opcode, bool set)
 {
     /* Sanity check */
     if (opcode.illegal(0x001ff800)) return -1;
+
+    FPUCheck fc(tc);
 
     uint8_t bt = opcode.u8(6, 10);
     uint8_t rc = opcode.u8(31, 31);
@@ -425,6 +488,8 @@ int fmrx(PPCTranslatorContext *tc, uint32_t opcode)
     /* Sanity check */
     if (opcode & 0x001f0000) return -1;
 
+    FPUCheck fc(tc);
+
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t rb = (opcode >> 11) & 31;
     uint8_t rc = opcode & 1;
@@ -482,6 +547,8 @@ int fcmpu(PPCTranslatorContext *tc, uint32_t opcode)
     /* Sanity check */
     if (opcode & 0x00600001) return -1;
 
+    FPUCheck fc(tc);
+
     uint8_t crn = (opcode >> 23) & 7;
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
@@ -514,6 +581,8 @@ int fcmpu(PPCTranslatorContext *tc, uint32_t opcode)
 /* frD = frA >= 0 ? frC : frB, a NaN in frA gives frB */
 int fselx(PPCTranslatorContext *tc, uint32_t opcode)
 {
+    FPUCheck fc(tc);
+
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
@@ -544,6 +613,8 @@ int mffsx(PPCTranslatorContext *tc, uint32_t opcode)
     /* Sanity check */
     if (opcode & 0x001ff800) return -1;
 
+    FPUCheck fc(tc);
+
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t rc = opcode & 1;
 
@@ -569,6 +640,8 @@ int mcrfs(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */
     if (opcode & 0x0063f801) return -1;
+
+    FPUCheck fc(tc);
 
     static const uint32_t exceptions[8] = {
         0x90000000,     // FX, OX
@@ -605,6 +678,8 @@ int mcrfs(PPCTranslatorContext *tc, uint32_t opcode)
 
 int mtfsfx(PPCTranslatorContext *tc, uint32_t opcode)
 {
+    FPUCheck fc(tc);
+
     uint8_t fm = (opcode >> 17) & 0xff;
     uint8_t rb = (opcode >> 11) & 31;
     uint8_t rc = opcode & 1;
@@ -644,6 +719,8 @@ int mtfsfix(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */
     if (opcode & 0x007f0800) return -1;
+
+    FPUCheck fc(tc);
 
     uint8_t bf = (opcode >> 23) & 7;
     uint8_t imm = (opcode >> 12) & 15;

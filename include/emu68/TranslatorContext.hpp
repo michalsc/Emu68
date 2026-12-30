@@ -30,9 +30,9 @@ struct TranslatorContext {
     bool tc_FPUChecked;
 
     TranslatorContext() : tc_CodeStart(nullptr), tc_CodePtr(nullptr),
-                          tc_InsnCount(0), tc_SupervisorChecked(false) {}
+                          tc_InsnCount(0), tc_SupervisorChecked(false), tc_FPUChecked(false) {}
     TranslatorContext(uint32_t* start) : tc_CodeStart(start), tc_CodePtr(start),
-                                        tc_InsnCount(0), tc_SupervisorChecked(false) {}
+                                        tc_InsnCount(0), tc_SupervisorChecked(false), tc_FPUChecked(false) {}
 
     virtual uint8_t allocARMRegister() = 0;
     virtual uint8_t allocFPRegister() = 0;

@@ -1668,6 +1668,8 @@ static int loadStoreFPRUpdate(PPCTranslatorContext *tc, Opcode opcode, bool stor
     /* Invalid form */
     if (ra == 0) return -1;
 
+    FPUCheck fc(tc);
+
     GPR base = tc->mapGPRForReadAndWrite(ra);
 
     addDisplacement(tc, base, base, d);
@@ -1687,6 +1689,8 @@ static int loadStoreFPRIndexed(PPCTranslatorContext *tc, Opcode opcode, bool sto
 
     /* Invalid form */
     if (update && ra == 0) return -1;
+
+    FPUCheck fc(tc);
 
     GPR reg_rb = tc->mapGPRForRead(rb);
 
@@ -1772,6 +1776,8 @@ int stfdux(PPCTranslatorContext *tc, uint32_t opcode)
 
 int stfd(PPCTranslatorContext *tc, uint32_t opcode)
 {
+    FPUCheck fc(tc);
+
     uint8_t rs = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
@@ -1823,6 +1829,8 @@ int stfd(PPCTranslatorContext *tc, uint32_t opcode)
 
 int stfs(PPCTranslatorContext *tc, uint32_t opcode)
 {
+    FPUCheck fc(tc);
+
     uint8_t rs = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
@@ -1880,6 +1888,8 @@ int stfiwx(PPCTranslatorContext *tc, uint32_t opcode)
     /* Sanity check */
     if (opcode & 1) return -1;
 
+    FPUCheck fc(tc);
+
     uint8_t rs = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     uint8_t rb = (opcode >> 11) & 31;
@@ -1902,6 +1912,8 @@ int stfiwx(PPCTranslatorContext *tc, uint32_t opcode)
 
 int lfd(PPCTranslatorContext *tc, uint32_t opcode)
 {
+    FPUCheck fc(tc);
+
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;
@@ -1952,6 +1964,8 @@ int lfd(PPCTranslatorContext *tc, uint32_t opcode)
 
 int lfs(PPCTranslatorContext *tc, uint32_t opcode)
 {
+    FPUCheck fc(tc);
+
     uint8_t rd = (opcode >> 21) & 31;
     uint8_t ra = (opcode >> 16) & 31;
     int16_t d = opcode & 0xffff;

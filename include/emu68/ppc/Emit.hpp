@@ -10,10 +10,34 @@
 #pragma once
 
 #include <emu68/ppc/Opcode.hpp>
+#include <span>
+#include <stdint.h>
 
 namespace Emu68::PPC {
 
 class PPCTranslatorContext;
+
+namespace Emit {
+
+/*
+    FP unavailable check, as SupervisorCheck: create it in every instruction that touches FP state
+    (FPRs or FPSCR), after the sanity check and before any register is mapped. The first one in a
+    unit tests MSR[FP] at run time and raises exception 0x800 at this instruction when it is
+    clear; the rest of the unit needs no test, since MSR only changes through instructions which
+    end the unit. The exception path is appended as an exit block when the object goes out of
+    scope, at the end of the instruction.
+*/
+class FPUCheck {
+    PPCTranslatorContext *tc;
+    std::span<uint32_t> exception;
+    uint32_t* fixup_location;
+    uint32_t fixup_type;
+public:
+    FPUCheck(PPCTranslatorContext *t);
+    ~FPUCheck();
+};
+
+} // Emit
 
 namespace Emit {
 

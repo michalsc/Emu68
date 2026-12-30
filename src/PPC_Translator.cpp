@@ -1576,6 +1576,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
     local_translator.setPC(PPCCodePtr);
     local_translator.setPCStart(PPCCodePtr);
     local_translator.tc_SupervisorChecked = false;
+    local_translator.tc_FPUChecked = false;
     local_translator.resetTargetKnown();
     local_translator.tc_InsnCount = 0;
 
