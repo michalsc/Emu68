@@ -29,9 +29,8 @@ extern "C" {
  *  3. After platform_post_init() everything is mapped. boot() calls guestTreeSetMemory(), then platform_mark_devices()
  *     of the board, and guestTreeMarkComplete().
  *
- * Without a PiStorm the m68k does not get this tree but a copy of the firmware's blob. Step 1 is needed there too,
- * because Emu68 itself finds the interrupt controller through "ranges". What step 2 adds to the tree has no effect, and
- * step 3 is left out.
+ * After that the m68k gets its copy: on a PiStorm in the ROM board (src/boards/emu68rom.c), without one below the top
+ * of the RAM. Only the Raspberry Pis have a guest tree, on other machines boot() leaves step 3 out.
  */
 
 // A device and the "status" its node gets, see guestTreeSetStatus()
@@ -54,7 +53,7 @@ void platform_map_devices(void);
 
 /**
  * Marks which devices and pins m68k drivers may use and which Emu68 keeps for itself, with guestTreeSetStatus() and
- * guestTreeReservePins(). Every board has its own. For a PiStorm only.
+ * guestTreeReservePins(). Every board has its own. What only the PiStorm needs is free without one.
  */
 void platform_mark_devices(void);
 

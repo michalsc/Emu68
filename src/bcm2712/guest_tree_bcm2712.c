@@ -58,16 +58,19 @@ static const struct {
  */
 static const struct DeviceStatus DEVICE_STATUS[] = {
     { "/hvs", "okay" },                                 /* The display's scaler, for the graphics card's driver */
-    { "/axi/pcie@1000120000", "reserved" },             /* PCIe2, link to the RP1: a reset stops the PiStorm bus */
+    { "/axi/pcie@1000120000", "reserved" },             /* PCIe2, link to the RP1: a reset stops all devices there */
     { "/axi/msi-controller@1000130000", "reserved" },   /* MIP0, turns messages of the RP1 into interrupts */
+    { SOC "/serial@7d001000", "reserved" },             /* The log */
+#ifdef PISTORM_ANY_MODEL
     { RP1 "/pio@178000", "reserved" },                  /* Runs the protocol of the PiStorm bus */
     { RP1 "/mailbox@8000", "reserved" },                /* To the RP1's firmware, sets the PIO up at every reset */
     { RP1 "/pwm@9c000", "reserved" },                   /* Speed of the fan */
     { "/cooling_fan", "reserved" },                     /* The fan itself, Emu68 controls it with the PWM */
     { "/rp1_firmware", "reserved" },                    /* Used through the mailbox */
-    { SOC "/serial@7d001000", "reserved" },             /* The log */
+#endif
 };
 
+#ifdef PISTORM_ANY_MODEL
 /* GPIO 0 to 27 are the bus and the firmware loader, 29 is the speed signal of the fan and 45 its PWM */
 static const struct PinRange RESERVED_PINS[] = { { 0, 28 }, { 29, 1 }, { 45, 1 } };
 
@@ -76,6 +79,7 @@ static const struct PinRange RESERVED_PINS[] = { { 0, 28 }, { 29, 1 }, { 45, 1 }
  * it 2: it fills the ring with the answers of the PiStorm bus.
  */
 #define RP1_FREE_DMA_CHANNELS   0xfdu
+#endif
 
 /* Map the window of PCIe1 */
 static void mapPcie1Window(void)
@@ -221,9 +225,11 @@ void platform_map_devices(void)
 /* Mark which devices, pins and DMA channels m68k drivers may use and which they have to leave alone */
 void platform_mark_devices(void)
 {
+    guestTreeSetStatus(DEVICE_STATUS, sizeof(DEVICE_STATUS) / sizeof(DEVICE_STATUS[0]));
+#ifdef PISTORM_ANY_MODEL
     const uint32_t channels = BE32(RP1_FREE_DMA_CHANNELS);
 
-    guestTreeSetStatus(DEVICE_STATUS, sizeof(DEVICE_STATUS) / sizeof(DEVICE_STATUS[0]));
     guestTreeReservePins(RP1 "/gpio@d0000", RESERVED_PINS, sizeof(RESERVED_PINS) / sizeof(RESERVED_PINS[0]));
     dt_set_property(dt_find_node(RP1 "/dma@188000"), "dma-channel-mask", &channels, sizeof(channels));
+#endif
 }

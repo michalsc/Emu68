@@ -41,17 +41,25 @@ static const struct {
     { "/v3dbus", AS_INVALID, false },
 };
 
-// The devices m68k drivers use although the firmware's tree may have them disabled
+// The devices m68k drivers use although the firmware's tree may have them disabled, and those Emu68 keeps for itself
 static const struct DeviceStatus DEVICE_STATUS[] = {
     { "/soc/timer@7e003000", "okay" },
     { "/soc/hvs@7e400000", "okay" },    // The display's scaler, for the drivers of the graphics card and the camera
+#ifndef PISTORM_ANY_MODEL
+    { "/soc/serial@7e201000", "reserved" },     // The log
+#endif
 };
 
+#ifdef PISTORM_ANY_MODEL
 /*
  * GPIO 0 to 27 are the bus, the firmware loader and the log. The PiStorm protocol writes the function of pins 0 to
  * 29 with every change of the bus direction, so the last two are not free either.
  */
 static const struct PinRange RESERVED_PINS[] = { { 0, 30 } };
+#else
+// The log is on GPIO 14 and 15
+static const struct PinRange RESERVED_PINS[] = { { 14, 2 } };
+#endif
 
 // Map a range, from start to the address behind its last byte, but leave out what is mapped already. The buses share
 // most of the peripherals, so an earlier bus may have mapped a part of it or all

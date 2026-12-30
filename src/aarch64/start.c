@@ -1476,6 +1476,13 @@ void boot(void *dtree)
 
     platform_post_init();
 
+#ifdef RASPI
+    /* Everything is mapped now, complete the device tree before the m68k gets its copy. See guest_tree.h */
+    guestTreeSetMemory();
+    platform_mark_devices();
+    guestTreeMarkComplete();
+#endif
+
 #ifndef PISTORM_ANY_MODEL
     if (initramfs_loc != NULL && initramfs_size != 0)
     {
@@ -1611,11 +1618,6 @@ void boot(void *dtree)
     }
 
 #else
-
-    /* Everything is mapped now, complete the device tree for the m68k */
-    guestTreeSetMemory();
-    platform_mark_devices();
-    guestTreeMarkComplete();
 
     if (rom_copy != 0)
     {
