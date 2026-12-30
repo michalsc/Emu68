@@ -403,7 +403,7 @@ static inline struct M68KTranslationUnit *FindUnitNoLRU(struct List *icache)
 
 extern volatile unsigned char bus_lock;
 
-static inline int GetIPLLevel()
+static inline int ReadIPLLevel()
 {
     volatile uint32_t *gpio = (void *)(M68K_PHYS_WINDOW + 0xf2200000);
 
@@ -418,6 +418,28 @@ static inline int GetIPLLevel()
     *(gpio + 10) = LE32(0xffffec);
 
     return (value >> 21) & 7;
+}
+
+/*
+    Accept the level only if two subsequent reads are the same, like the housekeeper of PiStorm32
+    does. A mismatch is read again here and not left for the next check, because STOP would end
+    without an interrupt then. The number of reads is limited, 0 means no stable level.
+*/
+static inline int GetIPLLevel()
+{
+    int prev = ReadIPLLevel();
+
+    for (int i = 0; i < 8; i++)
+    {
+        int level = ReadIPLLevel();
+
+        if (level == prev)
+            return level;
+
+        prev = level;
+    }
+
+    return 0;
 }
 
 #else
