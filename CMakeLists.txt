@@ -195,6 +195,7 @@ set(OVERLAY_FILES
     src/overlays/pcie.dts
     src/overlays/vc5-hdmi.dts
     src/overlays/ppc.dts
+    src/overlays/m68k.dts
 )
 
 build_devicetree(OVERLAY_FILES)
