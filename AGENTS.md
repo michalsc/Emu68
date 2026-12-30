@@ -95,9 +95,11 @@ People who want emulated Amiga hardware can use a full Amiga emulator.
    Don't add anything else that uses EL2: no HVC handlers, no EL2
    exception vectors, no stage-2 translation, no `*_EL2` system register
    setup, no virtualization extensions, not even as an "optimization" or
-   "isolation" feature. Planned 68040 MMU emulation will use EL2 with two
-   translation stages (EL2: Emu68/PiStorm memory layout; EL1: translated
-   68040 page tables), and parts of Emu68 will run at EL2 for that.
+   "isolation" feature. The 68040 MMU emulation runs at EL1 only (see
+   `docs/internals/MMU68040-Plan.md`). It may move to two translation
+   stages later (EL2: Emu68/PiStorm memory layout; EL1: translated 68040
+   page tables), with parts of Emu68 running at EL2. EL2 stays reserved
+   for that, also in changes to the MMU emulation.
 7. **All CPU cores belong to Emu68.** Every core already has a role:
    housekeeping, M68k, PowerPC, and asynchronous debug features. No core
    is "unused" or "free". Don't start code on a core, move work to
@@ -105,17 +107,11 @@ People who want emulated Amiga hardware can use a full Amiga emulator.
    be added to these cores, so they must stay available for Emu68's own
    use.
 
-## Not now (planned, not open for contributions yet)
-
-- **68040 MMU emulation.** It depends on infrastructure that doesn't
-  exist yet (leaving a JIT block mid-way with register unwinding and PC
-  synchronisation on AArch64 page faults) and on the EL2 design above.
-  PRs implementing it, or parts of it, will not be merged.
-
 ## Ask first (open an issue or discussion before writing code)
 
 - JIT core, register allocator, translator, exception entry/vectors
-- MMU/cache setup, SMP/core startup, boot path, memory map
+- MMU/cache setup, 68040 MMU emulation, SMP/core startup, boot path,
+  memory map
 - New or changed `MOVEC` control registers
 - PiStorm protocol / CPLD / FPGA handling
 - New build dependencies, toolchain changes, CI changes

@@ -99,11 +99,12 @@ used as a hard drive through a 68k device driver, and that is the pattern
 to follow.
 
 ### Hypervisor mode (EL2)
-Emu68 runs at EL1. EL2 is reserved for the planned 68040 MMU emulation,
-which will use two levels of translation: EL2 for the Emu68/PiStorm
-memory layout and EL1 for page tables translated from 68040 page
-tables. Parts of Emu68 will run at EL2 for this. Any other use of EL2
-would conflict with that design, so it won't be accepted.
+Emu68 runs at EL1, including its 68040 MMU emulation. EL2 is reserved
+for Emu68 itself: the MMU emulation may later use two levels of
+translation, EL2 for the Emu68/PiStorm memory layout and EL1 for page
+tables translated from 68040 page tables. Parts of Emu68 would run at
+EL2 then. Any other use of EL2 would conflict with that design, so it
+won't be accepted.
 
 ### "Unused" CPU cores
 There are none. Emu68 manages all cores and already uses each of them:
@@ -120,17 +121,12 @@ stay available for Emu68's own needs. Don't put your own work on a core.
   a test case.
 - Documentation, tests and build fixes.
 
-## Planned but not open yet
-
-68040 MMU emulation is on the long-term roadmap. It needs infrastructure
-that doesn't exist yet, so please don't send implementations of it.
-
 ## Before you start bigger work
 
 Open an issue or discussion first if you want to touch the JIT core,
-register allocator, exception handling, MMU/cache setup, core startup,
-boot path, control registers, PiStorm protocol, toolchain or CI, or if
-you plan a large refactor.
+register allocator, exception handling, MMU/cache setup, 68040 MMU
+emulation, core startup, boot path, control registers, PiStorm protocol,
+toolchain or CI, or if you plan a large refactor.
 
 ## Using AI tools
 
