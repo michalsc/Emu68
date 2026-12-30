@@ -92,11 +92,31 @@ Main overlay controlling behavior of Emu68 with following parameters:
 
 Values outside of the allowed range are adjusted to the nearest valid one.
 
+### m68k.dtbo
+
+This overlay controls the M68k CPU with following parameters:
+
+| Parameter        | Description                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| ``mmu``          | Allows software to turn on the MMU of the 68040. Without it the MMU always stays off      |
+| ``jit_size=num`` | Size of the M68k JIT cache in MB, the same as ``m68k_jit_size`` of emu68.dtbo             |
+
+Example:
+
+```
+dtoverlay=m68k,mmu,jit_size=128
+```
+
 ### ppc.dtbo
 
-This is a parameter-less overlay. When loaded, it activates the PPC JIT translator, exactly like the
-``ppc_enable`` parameter of emu68.dtbo does. It is sufficient to use one of them. The size of PPC JIT cache
-can be still adjusted with the ``ppc_jit_size`` parameter of emu68.dtbo.
+When loaded, this overlay activates the PPC JIT translator, exactly like the ``ppc_enable`` parameter of
+emu68.dtbo does. It is sufficient to use one of them. It has the following parameter:
+
+| Parameter        | Description                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| ``jit_size=num`` | Size of the PPC JIT cache in MB, the same as ``ppc_jit_size`` of emu68.dtbo               |
+
+If the size of a JIT cache is given twice, the overlay loaded last wins.
 
 ### diagnostic.dtbo
 
