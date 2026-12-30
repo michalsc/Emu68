@@ -47,6 +47,11 @@ static const struct {
 #define RP1                     "/axi/pcie@1000120000/rp1"
 #define SOC                     "/soc@107c000000"
 
+/* The activity LED, "gpios" is <&controller pin flags>. It is on this pin of the always-on controller */
+#define ACT_LED                 "/leds/led-act"
+#define ACT_LED_PIN             9
+#define GPIO_ACTIVE_LOW         1
+
 /*
  * The devices m68k drivers use although the firmware's tree has them disabled, and those Emu68 keeps for itself, so no
  * driver may touch them. On the RP1 the reserved ones are only those listed here, all others are for m68k.
@@ -171,6 +176,33 @@ static void setHvsAddress(void)
     dt_set_property(hvs, "reg", cells, sizeof(cells));
 }
 
+/*
+ * The pin of the activity LED is active-high: 1 turns it on. The firmware's tree has it as active-low, so that Linux
+ * keeps the LED on as a power light and turns it off when the SD card is used. Emu68 has it off when idle: its fan
+ * control (ps_bcm2712_protocol.c) turns it off at the start and blinks it when the Pi throttles. The SD card's driver
+ * for the m68k switches the same LED and takes the polarity from here.
+ */
+static void setActLedPolarity(void)
+{
+    of_node_t* led = dt_find_node(ACT_LED);
+    const of_property_t* gpios = dt_find_property(led, "gpios");
+    uint32_t cells[3];
+
+    if (!gpios || gpios->op_length != sizeof(cells)) {
+        return;
+    }
+
+    memcpy(cells, gpios->op_value, sizeof(cells));
+
+    /* The user can choose another pin in config.txt, with an LED of their own. Its flag is up to them */
+    if (cells[1] != BE32(ACT_LED_PIN)) {
+        return;
+    }
+
+    cells[2] &= ~BE32(GPIO_ACTIVE_LOW);
+    dt_set_property(led, "gpios", cells, sizeof(cells));
+}
+
 /* Map the peripherals and the window of PCIe1, and rewrite the "ranges" of the buses to match */
 void platform_map_devices(void)
 {
@@ -183,6 +215,7 @@ void platform_map_devices(void)
     putLegacyTimerRecordFirst();
     addSocDmaRanges();
     setHvsAddress();
+    setActLedPolarity();
 }
 
 /* Mark which devices, pins and DMA channels m68k drivers may use and which they have to leave alone */
