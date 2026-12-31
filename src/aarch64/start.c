@@ -34,6 +34,7 @@
 #include "globals.h"
 #include "address_space.h"
 #include "guest_tree.h"
+#include <emu68/m68k/mmu040.h>
 #ifdef PISTORM_ANY_MODEL
 #include "ps_protocol.h"
 #endif
@@ -1959,6 +1960,11 @@ static void M68K_SetDefaults(struct M68KState *ctx)
 
     if (dt_find_property(dt_find_node("/emu68/diag"), "debug-not-implemented")) {
         globals.debug_not_implemented = true;
+    }
+
+    /* Log of the 68040 MMU: 0 - crash reports only, 1 - default, 2 - verbose (also without value) */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "mmu-log")) {
+        mmu040_log_level = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "mmu-log", 2, 0);
     }
 
 

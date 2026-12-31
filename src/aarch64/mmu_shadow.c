@@ -7,11 +7,15 @@
 */
 
 /*
-    Shadow translation tables of the 68040 MMU. They map 68k logical addresses directly to real
-    addresses and are used by CPU core 0 only. All entries can be dropped at any time, they are
-    created again on demand by the data abort handler.
+    Shadow translation tables of the guest MMUs, see emu68/aarch64/shadow.h. They map logical
+    addresses of a guest directly to real addresses. Each guest CPU has a context of its own,
+    used on its core only. All entries can be dropped at any time, they are created again on
+    demand by the data abort handler.
 
-    Called with 68k registers live and from the data abort handler: this file is compiled with
+    The 68040 MMU uses the context m68k_shadow on CPU core 0, through the mmu040_shadow_*
+    functions at the end of this file.
+
+    Called with guest registers live and from the data abort handler: this file is compiled with
     68k registers fixed and without the use of FPU/SIMD.
 */
 
@@ -20,6 +24,7 @@
 #include "mmu.h"
 #include "support.h"
 #include "tlsf.h"
+#include <emu68/aarch64/shadow.h>
 #include <emu68/m68k/mmu040.h>
 
 #define DESC_VALID          1ULL
@@ -39,44 +44,26 @@
 
 #define PHYS_VIRT_OFFSET    0xffffff9000000000ULL
 
-#define ASID_USER           1ULL
-#define ASID_SUPER          2ULL
-#define ASID_RESERVED       3ULL
 #define ASID_SHIFT          48
 
-#define POOL_PAGES          1024
-#define POOL_PAGES_MIN      64
-
-struct table { uint64_t e[512]; };
+struct shadow_table { uint64_t e[512]; };
 
 struct shadow_space {
-    struct table l1_low;        /* TTBR0 */
-    struct table l1_high;       /* TTBR1: copy of the kernel table with own mapping of topmost 4GB */
-    struct table l2[4];
+    struct shadow_table l1_low;     /* TTBR0 */
+    struct shadow_table l1_high;    /* TTBR1: copy of the kernel table with own mapping of topmost 4GB */
+    struct shadow_table l2[4];
 };
 
-static struct shadow_space shadow_space[2] __attribute__((aligned(4096)));
-static struct table shadow_empty __attribute__((aligned(4096)));
+/* Shared by all contexts, never written */
+static struct shadow_table shadow_empty __attribute__((aligned(4096)));
 
-extern struct table mmu_user_L1;
-extern struct table mmu_kernel_L1;
+/* Contexts which have been activated at least once, for shadow_kernel_l1_changed() */
+#define MAX_CONTEXTS        2
+static struct shadow_ctx * volatile contexts[MAX_CONTEXTS];
+
+extern struct shadow_table mmu_user_L1;
+extern struct shadow_table mmu_kernel_L1;
 extern volatile uint32_t mmu_map_generation;
-
-/* Pool of L3 tables. Tables of one space form a list in pool_next */
-static struct table *pool;
-static uint64_t pool_phys;
-static uint32_t pool_size;
-static uint16_t pool_next[POOL_PAGES];
-static uint16_t pool_free = 0xffff;
-static uint16_t space_first[2] = { 0xffff, 0xffff };
-static uint16_t space_last[2] = { 0xffff, 0xffff };
-static uint8_t space_used[2];
-static uint8_t space_nonglobal[2];
-
-static uint32_t seen_generation;
-static uint8_t current_super;
-
-uint32_t mmu040_active;
 
 static inline void sync_tables(void)
 {
@@ -120,7 +107,7 @@ void m68k_phys_resolve(uint32_t phys, struct m68k_target *target)
 
     if ((d & DESC_TYPE_MASK) == DESC_TABLE)
     {
-        const struct table *t = (const struct table *)((d & DESC_OA_MASK) + PHYS_VIRT_OFFSET);
+        const struct shadow_table *t = (const struct shadow_table *)((d & DESC_OA_MASK) + PHYS_VIRT_OFFSET);
         d = t->e[(phys >> 21) & 511];
 
         if ((d & DESC_VALID) == 0)
@@ -128,7 +115,7 @@ void m68k_phys_resolve(uint32_t phys, struct m68k_target *target)
 
         if ((d & DESC_TYPE_MASK) == DESC_TABLE)
         {
-            t = (const struct table *)((d & DESC_OA_MASK) + PHYS_VIRT_OFFSET);
+            t = (const struct shadow_table *)((d & DESC_OA_MASK) + PHYS_VIRT_OFFSET);
             d = t->e[(phys >> 12) & 511];
 
             if ((d & DESC_TYPE_MASK) != DESC_PAGE)
@@ -184,22 +171,6 @@ __asm__(
 extern void SYSBusRead(uint64_t phys, uint64_t size, uint64_t *out);
 extern void SYSBusWrite(uint64_t phys, uint64_t size, uint64_t hi, uint64_t lo);
 
-/* Main map changed (overlay, Zorro, ROM)? Everything made from it is not valid anymore */
-void mmu040_check_map_changed(void)
-{
-    if (seen_generation != mmu_map_generation)
-    {
-        seen_generation = mmu_map_generation;
-
-        if (mmu040_active)
-        {
-            mmu040_shadow_flush_all();
-            /* Another memory or ROM may be visible at the same physical address */
-            mmu040_code_changed(3, 0);
-        }
-    }
-}
-
 /* Access to 68k bus. Size is 1, 2, 4, 8 or 16; values shorter than 16 bytes are in the first item */
 void mmu040_bus_read(uint32_t phys, unsigned size, uint64_t out[2])
 {
@@ -237,141 +208,213 @@ void mmu040_phys_write32(uint32_t phys, uint32_t value)
         mmu040_bus_write(phys, 4, value, 0);
 }
 
-static void clear_table(struct table *t)
+/* --- Shadow tables of one context -------------------------------------------------------- */
+
+static void clear_table(struct shadow_table *t)
 {
     for (int i = 0; i < 512; i++)
         ((volatile uint64_t *)t->e)[i] = 0;
 }
 
-static bool pool_init(void)
+static inline struct shadow_table *pool_table(struct shadow_ctx *ctx, uint64_t desc)
 {
-    if (pool != NULL)
-        return true;
+    return (struct shadow_table *)((desc & DESC_OA_MASK) - ctx->pool_phys + (uintptr_t)ctx->pool);
+}
 
-    for (uint32_t pages = POOL_PAGES; pages >= POOL_PAGES_MIN; pages /= 2)
+static void dropped(struct shadow_ctx *ctx)
+{
+    if (ctx->dropped)
     {
-        pool = tlsf_malloc_aligned(tlsf, pages * sizeof(struct table), 4096);
-        if (pool != NULL)
+        ctx->dropped();
+        /*
+            No tail call: an indirect sibcall must use x16 or x17, both are fixed for the 68k
+            registers here and GCC fails in reload (ICE in lra-constraints).
+        */
+        __asm__ volatile("":::"memory");
+    }
+}
+
+static void notify(struct shadow_ctx *ctx, unsigned event, uint32_t a, uint32_t b)
+{
+    if (ctx->notify)
+    {
+        ctx->notify(event, a, b);
+        /* No tail call, see dropped() */
+        __asm__ volatile("":::"memory");
+    }
+}
+
+static bool alloc_memory(struct shadow_ctx *ctx)
+{
+    if (ctx->spaces == NULL)
+    {
+        struct shadow_space *spaces = tlsf_malloc_aligned(tlsf, 2 * sizeof(struct shadow_space), 4096);
+
+        if (spaces == NULL)
+            return false;
+
+        for (int s = 0; s < 2; s++)
         {
-            pool_size = pages;
-            break;
+            clear_table(&spaces[s].l1_low);
+            clear_table(&spaces[s].l1_high);
+            for (int i = 0; i < 4; i++)
+                clear_table(&spaces[s].l2[i]);
+        }
+
+        ctx->spaces = spaces;
+        __asm__ volatile("dmb ish":::"memory");
+
+        /* From now on shadow_kernel_l1_changed() keeps the copies of the kernel table up to date */
+        for (int i = 0; i < MAX_CONTEXTS; i++)
+        {
+            if (contexts[i] == ctx)
+                break;
+            if (contexts[i] == NULL)
+            {
+                contexts[i] = ctx;
+                break;
+            }
         }
     }
 
-    if (pool == NULL)
-        return false;
+    if (ctx->pool == NULL)
+    {
+        for (uint32_t pages = SHADOW_POOL_PAGES; pages >= SHADOW_POOL_PAGES_MIN; pages /= 2)
+        {
+            ctx->pool = tlsf_malloc_aligned(tlsf, pages * sizeof(struct shadow_table), 4096);
+            if (ctx->pool != NULL)
+            {
+                ctx->pool_size = pages;
+                break;
+            }
+        }
 
-    pool_phys = mmu_virt2phys((uintptr_t)pool);
+        if (ctx->pool == NULL)
+            return false;
 
-    for (uint32_t i = 0; i < pool_size; i++)
-        pool_next[i] = (i + 1 < pool_size) ? i + 1 : 0xffff;
-    pool_free = 0;
+        ctx->pool_phys = mmu_virt2phys((uintptr_t)ctx->pool);
+
+        for (uint32_t i = 0; i < ctx->pool_size; i++)
+            ctx->pool_next[i] = (i + 1 < ctx->pool_size) ? i + 1 : 0xffff;
+        ctx->pool_free = 0;
+    }
 
     return true;
 }
 
-static struct table *pool_get(int space, uint64_t *phys)
+static struct shadow_table *pool_get(struct shadow_ctx *ctx, int space, uint64_t *phys)
 {
-    if (pool_free == 0xffff)
+    if (ctx->pool_free == 0xffff)
         return NULL;
 
-    const uint16_t idx = pool_free;
-    pool_free = pool_next[idx];
+    const uint16_t idx = ctx->pool_free;
+    ctx->pool_free = ctx->pool_next[idx];
 
-    pool_next[idx] = 0xffff;
-    if (space_first[space] == 0xffff)
-        space_first[space] = idx;
+    ctx->pool_next[idx] = 0xffff;
+    if (ctx->space_first[space] == 0xffff)
+        ctx->space_first[space] = idx;
     else
-        pool_next[space_last[space]] = idx;
-    space_last[space] = idx;
+        ctx->pool_next[ctx->space_last[space]] = idx;
+    ctx->space_last[space] = idx;
 
-    clear_table(&pool[idx]);
-    *phys = pool_phys + idx * sizeof(struct table);
+    clear_table(&ctx->pool[idx]);
+    *phys = ctx->pool_phys + idx * sizeof(struct shadow_table);
 
-    return &pool[idx];
+    ctx->space_tables[space]++;
+
+    const uint32_t used = ctx->space_tables[0] + ctx->space_tables[1];
+    if (used > ctx->pool_peak)
+    {
+        ctx->pool_peak = used;
+        if (used >= 16 && (used & (used - 1)) == 0)
+            notify(ctx, SHADOW_EV_POOL_PEAK, used, ctx->pool_size);
+    }
+
+    return &ctx->pool[idx];
 }
 
-void mmu040_shadow_flush_space(bool super)
+void shadow_flush_space(struct shadow_ctx *ctx, int space)
 {
-    const int s = super ? 1 : 0;
+    if (ctx->space_used[space] != 0)
+        ctx->stats.space_flushes++;
 
     for (int i = 0; i < 4; i++)
-        if (space_used[s] & (1 << i))
-            clear_table(&shadow_space[s].l2[i]);
+        if (ctx->space_used[space] & (1 << i))
+            clear_table(&ctx->spaces[space].l2[i]);
 
-    space_used[s] = 0;
-    space_nonglobal[s] = 0;
+    ctx->space_used[space] = 0;
+    ctx->space_nonglobal[space] = 0;
 
-    tlbi_asid(super ? ASID_SUPER : ASID_USER);
+    tlbi_asid(ctx->asid[space]);
 
     /* Nothing refers to L3 tables of this space anymore, return them all */
-    if (space_first[s] != 0xffff)
+    if (ctx->space_first[space] != 0xffff)
     {
-        pool_next[space_last[s]] = pool_free;
-        pool_free = space_first[s];
-        space_first[s] = space_last[s] = 0xffff;
+        ctx->pool_next[ctx->space_last[space]] = ctx->pool_free;
+        ctx->pool_free = ctx->space_first[space];
+        ctx->space_first[space] = ctx->space_last[space] = 0xffff;
+    }
+    ctx->space_tables[space] = 0;
+
+    dropped(ctx);
+}
+
+void shadow_flush_all(struct shadow_ctx *ctx)
+{
+    shadow_flush_space(ctx, SHADOW_USER);
+    shadow_flush_space(ctx, SHADOW_SUPER);
+}
+
+void shadow_flush_nonglobal(struct shadow_ctx *ctx)
+{
+    if (ctx->space_nonglobal[SHADOW_USER])
+        shadow_flush_space(ctx, SHADOW_USER);
+    if (ctx->space_nonglobal[SHADOW_SUPER])
+        shadow_flush_space(ctx, SHADOW_SUPER);
+    dropped(ctx);
+}
+
+void shadow_flush_pages(struct shadow_ctx *ctx, int space, uint32_t va, uint32_t size)
+{
+    va &= ~(size - 1);
+    ctx->stats.page_flushes++;
+
+    /* Never activated: there is nothing to drop */
+    if (ctx->spaces != NULL)
+    {
+        for (uint32_t offset = 0; offset < size; offset += 4096)
+        {
+            const uint32_t addr = va + offset;
+            const uint64_t d = ctx->spaces[space].l2[addr >> 30].e[(addr >> 21) & 511];
+
+            /* A block is made for transparent translation only, it is not affected */
+            if ((d & DESC_TYPE_MASK) != DESC_TABLE)
+                continue;
+
+            pool_table(ctx, d)->e[(addr >> 12) & 511] = 0;
+            tlbi_page(addr, ctx->asid[space]);
+        }
     }
 
-    mmu040_fetch_flush();
+    dropped(ctx);
 }
 
-void mmu040_shadow_flush_all(void)
+void shadow_install(struct shadow_ctx *ctx, int space, uint32_t va, uint64_t target_desc, bool block, unsigned flags)
 {
-    mmu040_shadow_flush_space(false);
-    mmu040_shadow_flush_space(true);
-}
+    const uint64_t asid = ctx->asid[space];
+    uint64_t desc = (target_desc & (DESC_OA_MASK | DESC_INHERIT_MASK | DESC_AP_RO)) | DESC_NG | DESC_PXN | DESC_UXN;
 
-/* Drop everything except of the spaces with global entries only */
-void mmu040_shadow_flush_nonglobal(void)
-{
-    if (space_nonglobal[0])
-        mmu040_shadow_flush_space(false);
-    if (space_nonglobal[1])
-        mmu040_shadow_flush_space(true);
-    mmu040_fetch_flush();
-}
-
-/* Drop one 4K or 8K 68k page */
-void mmu040_shadow_flush_page(uint32_t va, bool super)
-{
-    const int s = super ? 1 : 0;
-    const uint32_t mask = mmu040_page_mask();
-
-    va &= ~mask;
-
-    for (uint32_t offset = 0; offset <= mask; offset += 4096)
-    {
-        const uint32_t addr = va + offset;
-        const uint64_t d = shadow_space[s].l2[addr >> 30].e[(addr >> 21) & 511];
-
-        /* A block is made for transparent translation only, it is not affected */
-        if ((d & DESC_TYPE_MASK) != DESC_TABLE)
-            continue;
-
-        struct table *l3 = (struct table *)((d & DESC_OA_MASK) - pool_phys + (uintptr_t)pool);
-        l3->e[(addr >> 12) & 511] = 0;
-        tlbi_page(addr, super ? ASID_SUPER : ASID_USER);
-    }
-
-    mmu040_fetch_flush();
-}
-
-void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, const struct m68k_target *t)
-{
-    const int s = super ? 1 : 0;
-    const uint64_t asid = super ? ASID_SUPER : ASID_USER;
-    uint64_t desc = (t->desc & (DESC_OA_MASK | DESC_INHERIT_MASK | DESC_AP_RO)) | DESC_NG | DESC_PXN | DESC_UXN;
-
-    if (!x->writable)
+    if (!(flags & SHADOW_WRITABLE))
         desc |= DESC_AP_RO;
 
-    uint64_t *e2 = &shadow_space[s].l2[va >> 30].e[(va >> 21) & 511];
+    uint64_t *e2 = &ctx->spaces[space].l2[va >> 30].e[(va >> 21) & 511];
 
     /*
-        Region of transparent translation has at least 16MB. If the main map has a 2MB block here,
-        the shadow tables can use it too. The offset of phys and va within 2MB is the same.
+        Large regions (transparent translation of the 68040 has at least 16MB): if the main map
+        has a 2MB block here, the shadow tables can use it too. The offset of phys and va within
+        2MB is the same.
     */
-    if (x->transparent && t->block && (*e2 & DESC_TYPE_MASK) != DESC_TABLE)
+    if ((flags & SHADOW_LARGE) && block && (*e2 & DESC_TYPE_MASK) != DESC_TABLE)
     {
         if (*e2 != 0)
         {
@@ -379,7 +422,8 @@ void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, cons
             tlbi_page(va, asid);
         }
         *e2 = (desc & ~0x1ff000ULL) | DESC_BLOCK;
-        space_used[s] |= 1 << (va >> 30);
+        ctx->space_used[space] |= 1 << (va >> 30);
+        ctx->stats.blocks++;
         sync_tables();
         return;
     }
@@ -387,13 +431,15 @@ void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, cons
     if ((*e2 & DESC_TYPE_MASK) != DESC_TABLE)
     {
         uint64_t phys = 0;
-        struct table *l3 = pool_get(s, &phys);
+        struct shadow_table *l3 = pool_get(ctx, space, &phys);
 
         if (l3 == NULL)
         {
             /* Out of tables. Drop all of them and start again */
-            mmu040_shadow_flush_all();
-            l3 = pool_get(s, &phys);
+            shadow_flush_all(ctx);
+            ctx->stats.pool_full++;
+            notify(ctx, SHADOW_EV_POOL_FULL, ctx->pool_size, ctx->stats.pool_full);
+            l3 = pool_get(ctx, space, &phys);
         }
 
         if (*e2 != 0)
@@ -405,14 +451,13 @@ void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, cons
         (void)l3;
         sync_tables();
         *e2 = phys | DESC_TABLE;
-        space_used[s] |= 1 << (va >> 30);
+        ctx->space_used[space] |= 1 << (va >> 30);
     }
 
-    struct table *l3 = (struct table *)((*e2 & DESC_OA_MASK) - pool_phys + (uintptr_t)pool);
-    uint64_t *e3 = &l3->e[(va >> 12) & 511];
+    uint64_t *e3 = &pool_table(ctx, *e2)->e[(va >> 12) & 511];
 
-    if (!x->transparent && (x->status & MMU040_SR_G) == 0)
-        space_nonglobal[s] = 1;
+    if (!(flags & SHADOW_GLOBAL))
+        ctx->space_nonglobal[space] = 1;
 
     if (*e3 != 0)
     {
@@ -421,6 +466,7 @@ void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, cons
     }
 
     *e3 = desc | DESC_PAGE;
+    ctx->stats.pages++;
     sync_tables();
 }
 
@@ -428,9 +474,9 @@ void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, cons
     Change translation tables of this core. Lower half goes through an empty table and unused ASID,
     otherwise a speculative access could mix an old table with the new ASID or vice versa.
 */
-static void load_tables(uint64_t ttbr0, uint64_t ttbr1)
+static void load_tables(struct shadow_ctx *ctx, uint64_t ttbr0, uint64_t ttbr1)
 {
-    const uint64_t empty = mmu_virt2phys((uintptr_t)&shadow_empty) | (ASID_RESERVED << ASID_SHIFT);
+    const uint64_t empty = mmu_virt2phys((uintptr_t)&shadow_empty) | (ctx->asid_reserved << ASID_SHIFT);
 
     __asm__ volatile(
 "       msr     TTBR0_EL1, %0   \n"
@@ -441,41 +487,38 @@ static void load_tables(uint64_t ttbr0, uint64_t ttbr1)
 "       isb                     \n"::"r"(empty),"r"(ttbr1),"r"(ttbr0):"memory");
 }
 
-static uint64_t space_ttbr0[2];
-static uint64_t space_ttbr1[2];
-
-void mmu040_shadow_switch(bool super)
+bool shadow_switch(struct shadow_ctx *ctx, int space)
 {
-    const int s = super ? 1 : 0;
+    if (!ctx->active || ctx->current == space)
+        return false;
 
-    if (!mmu040_active || current_super == s)
+    ctx->current = space;
+    load_tables(ctx, ctx->space_ttbr0[space], ctx->space_ttbr1[space]);
+    return true;
+}
+
+void shadow_kernel_l1_changed(int idx, uint64_t desc)
+{
+    if (idx >= 508)
         return;
 
-    current_super = s;
-    mmu040_epoch_select(super);
-    load_tables(space_ttbr0[s], space_ttbr1[s]);
-}
-
-bool mmu040_shadow_is_super(void)
-{
-    return current_super != 0;
-}
-
-/* Entry of the kernel L1 table was changed. Called from mmu.c, on any core */
-void mmu040_kernel_l1_changed(int idx, uint64_t desc)
-{
-    if (idx < 508)
+    for (int i = 0; i < MAX_CONTEXTS; i++)
     {
-        shadow_space[0].l1_high.e[idx] = desc;
-        shadow_space[1].l1_high.e[idx] = desc;
+        struct shadow_ctx *ctx = contexts[i];
+
+        if (ctx == NULL)
+            break;
+
+        ctx->spaces[SHADOW_USER].l1_high.e[idx] = desc;
+        ctx->spaces[SHADOW_SUPER].l1_high.e[idx] = desc;
     }
 }
 
-static void prepare_spaces(void)
+static void prepare_spaces(struct shadow_ctx *ctx)
 {
     for (int s = 0; s < 2; s++)
     {
-        struct shadow_space *sp = &shadow_space[s];
+        struct shadow_space *sp = &ctx->spaces[s];
 
         clear_table(&sp->l1_low);
         for (int i = 0; i < 508; i++)
@@ -491,11 +534,163 @@ static void prepare_spaces(void)
             sp->l1_high.e[i + 508] = desc;
         }
 
-        space_ttbr0[s] = mmu_virt2phys((uintptr_t)&sp->l1_low) | ((s ? ASID_SUPER : ASID_USER) << ASID_SHIFT);
-        space_ttbr1[s] = mmu_virt2phys((uintptr_t)&sp->l1_high);
+        ctx->space_ttbr0[s] = mmu_virt2phys((uintptr_t)&sp->l1_low) | (ctx->asid[s] << ASID_SHIFT);
+        ctx->space_ttbr1[s] = mmu_virt2phys((uintptr_t)&sp->l1_high);
     }
 
     sync_tables();
+}
+
+bool shadow_activate(struct shadow_ctx *ctx, int space)
+{
+    if (ctx->active)
+        return true;
+
+    if (!alloc_memory(ctx))
+        return false;
+
+    prepare_spaces(ctx);
+    ctx->stats.activations++;
+    ctx->seen_generation = mmu_map_generation;
+    ctx->current = space;
+    ctx->active = 1;
+    load_tables(ctx, ctx->space_ttbr0[space], ctx->space_ttbr1[space]);
+    /* Entries of the main map are global, they would hide the shadow ones */
+    tlbi_all_local();
+    shadow_flush_all(ctx);
+
+    return true;
+}
+
+void shadow_deactivate(struct shadow_ctx *ctx)
+{
+    if (!ctx->active)
+        return;
+
+    shadow_flush_all(ctx);
+    ctx->active = 0;
+    load_tables(ctx, mmu_virt2phys((uintptr_t)&mmu_user_L1), mmu_virt2phys((uintptr_t)&mmu_kernel_L1));
+    tlbi_all_local();
+}
+
+bool shadow_map_changed(struct shadow_ctx *ctx)
+{
+    if (ctx->seen_generation == mmu_map_generation)
+        return false;
+
+    ctx->seen_generation = mmu_map_generation;
+
+    if (!ctx->active)
+        return false;
+
+    shadow_flush_all(ctx);
+    ctx->stats.map_changes++;
+    notify(ctx, SHADOW_EV_MAP_CHANGED, ctx->stats.map_changes, 0);
+    return true;
+}
+
+void shadow_log_stats(const struct shadow_ctx *ctx)
+{
+    if (ctx->pool == NULL)
+    {
+        kprintf("[MMU] %s shadow tables: never used\n", ctx->name);
+        return;
+    }
+
+    kprintf("[MMU] %s shadow tables: %s, space %s, pool %d tables at %p (phys %p), in use %d+%d, peak %d\n",
+        ctx->name, ctx->active ? "active" : "inactive", ctx->current == SHADOW_SUPER ? "super" : "user",
+        ctx->pool_size, ctx->pool, ctx->pool_phys,
+        ctx->space_tables[SHADOW_USER], ctx->space_tables[SHADOW_SUPER], ctx->pool_peak);
+    kprintf("[MMU] %s counters: activations %d, pages %d, blocks %d, page flushes %d, space flushes %d, pool full %d, map changes %d\n",
+        ctx->name, ctx->stats.activations, ctx->stats.pages, ctx->stats.blocks, ctx->stats.page_flushes,
+        ctx->stats.space_flushes, ctx->stats.pool_full, ctx->stats.map_changes);
+}
+
+/* --- 68040 MMU, CPU core 0 ---------------------------------------------------------------- */
+
+#define ASID_68K_USER       1ULL
+#define ASID_68K_SUPER      2ULL
+#define ASID_68K_RESERVED   3ULL
+
+static void m68k_notify(unsigned event, uint32_t a, uint32_t b)
+{
+    switch (event)
+    {
+        case SHADOW_EV_POOL_FULL:   mmu040_log(MMU040_EV_POOL_FULL, a, b, 0, 0); break;
+        case SHADOW_EV_POOL_PEAK:   mmu040_log(MMU040_EV_POOL_PEAK, a, b, 0, 0); break;
+        case SHADOW_EV_MAP_CHANGED: mmu040_log(MMU040_EV_MAP_CHANGED, a, 0, 0, 0); break;
+    }
+}
+
+static struct shadow_ctx m68k_shadow = SHADOW_CTX_INIT("68040", ASID_68K_USER, ASID_68K_SUPER, ASID_68K_RESERVED,
+                                                       mmu040_fetch_flush, m68k_notify);
+
+uint32_t mmu040_active;
+
+static inline int space_of(bool super)
+{
+    return super ? SHADOW_SUPER : SHADOW_USER;
+}
+
+/* Main map changed (overlay, Zorro, ROM)? Everything made from it is not valid anymore */
+void mmu040_check_map_changed(void)
+{
+    /* Another memory or ROM may be visible at the same physical address */
+    if (shadow_map_changed(&m68k_shadow))
+        mmu040_code_changed(3, 0);
+}
+
+void mmu040_shadow_flush_space(bool super)
+{
+    shadow_flush_space(&m68k_shadow, space_of(super));
+}
+
+void mmu040_shadow_flush_all(void)
+{
+    shadow_flush_all(&m68k_shadow);
+}
+
+/* Drop everything except of the spaces with global entries only */
+void mmu040_shadow_flush_nonglobal(void)
+{
+    shadow_flush_nonglobal(&m68k_shadow);
+}
+
+/* Drop one 4K or 8K 68k page */
+void mmu040_shadow_flush_page(uint32_t va, bool super)
+{
+    shadow_flush_pages(&m68k_shadow, space_of(super), va, mmu040_page_mask() + 1);
+}
+
+void mmu040_shadow_install(uint32_t va, bool super, const mmu040_xlat_t *x, const struct m68k_target *t)
+{
+    unsigned flags = 0;
+
+    if (x->writable)
+        flags |= SHADOW_WRITABLE;
+    if (x->transparent)
+        flags |= SHADOW_LARGE | SHADOW_GLOBAL;
+    else if (x->status & MMU040_SR_G)
+        flags |= SHADOW_GLOBAL;
+
+    shadow_install(&m68k_shadow, space_of(super), va, t->desc, t->block != 0, flags);
+}
+
+void mmu040_shadow_switch(bool super)
+{
+    if (shadow_switch(&m68k_shadow, space_of(super)))
+        mmu040_epoch_select(super);
+}
+
+bool mmu040_shadow_is_super(void)
+{
+    return m68k_shadow.current != SHADOW_USER;
+}
+
+/* Normal C ABI only, see shadow_log_stats() */
+void mmu040_shadow_log_stats(void)
+{
+    shadow_log_stats(&m68k_shadow);
 }
 
 /*
@@ -509,27 +704,25 @@ void mmu040_set_active(bool active)
 
     if (active)
     {
-        if (!pool_init() || !mmu040_code_table_alloc())
+        if (!mmu040_code_table_alloc() || !shadow_activate(&m68k_shadow, SHADOW_SUPER))
         {
             kprintf("[MMU] No memory for the shadow tables, 68040 MMU stays off\n");
             return;
         }
 
-        prepare_spaces();
-        seen_generation = mmu_map_generation;
-        current_super = 1;
         mmu040_active = 1;
-        load_tables(space_ttbr0[1], space_ttbr1[1]);
-        /* Entries of the main map are global, they would hide the shadow ones */
-        tlbi_all_local();
-        mmu040_shadow_flush_all();
         mmu040_epoch_init();
+
+        if (mmu040_log_level >= 1)
+            kprintf("[MMU] 68040 shadow tables on: pool %d tables, page size %dK, ASIDs %d/%d\n",
+                m68k_shadow.pool_size, (mmu040_page_mask() + 1) / 1024, (int)ASID_68K_USER, (int)ASID_68K_SUPER);
     }
     else
     {
-        mmu040_shadow_flush_all();
+        shadow_deactivate(&m68k_shadow);
         mmu040_active = 0;
-        load_tables(mmu_virt2phys((uintptr_t)&mmu_user_L1), mmu_virt2phys((uintptr_t)&mmu_kernel_L1));
-        tlbi_all_local();
+
+        if (mmu040_log_level >= 1)
+            shadow_log_stats(&m68k_shadow);
     }
 }

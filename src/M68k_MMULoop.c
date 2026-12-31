@@ -103,6 +103,28 @@ static inline void sync_space(void)
     mmu040_shadow_switch((getSR() & SR_S) != 0);
 }
 
+/* Print the events stored by mmu040_log(). kprintf uses the normal C ABI, save the 68k context */
+[[gnu::noinline]] static void log_flush(struct M68KState *ctx)
+{
+    M68K_SaveContext(ctx);
+    mmu040_log_flush();
+    M68K_LoadContext(ctx);
+}
+
+static inline void log_poll(struct M68KState *ctx)
+{
+    if (unlikely(mmu040_log_pending))
+        log_flush(ctx);
+}
+
+/* Machine is stopped, tell as much as possible */
+static void crash_report(const char *why)
+{
+    mmu040_log_flush();
+    mmu040_log_state(why);
+    mmu040_log_history(16);
+}
+
 /* Format 7 stack frame, 60 bytes */
 static uint16_t frame[30] __attribute__((aligned(4)));
 
@@ -137,6 +159,7 @@ static void push_access_fault(void)
     kprintf("[MMU] TC=%04x URP=%08x SRP=%08x ITT0=%08x ITT1=%08x DTT0=%08x DTT1=%08x\n",
         ctx->TCR, ctx->URP, ctx->SRP, ctx->ITT0, ctx->ITT1, ctx->DTT0, ctx->DTT1);
     M68K_PrintContext(ctx);
+    crash_report("double bus fault");
 
     while (1) __asm__ volatile("wfe");
 }
@@ -148,6 +171,8 @@ static void deliver_fault(struct M68KState *ctx, uint32_t extra_ssw)
     const uint32_t ssw = fault.ssw | extra_ssw;
 
     uint32_t sr = getSR();
+
+    mmu040_log(MMU040_EV_FAULT, fault.addr, ssw, PC, sr | (fault.pending ? 0x10000 : 0));
 
     mmu040_fault.pending = 0;
     mmu040_fault.taken = 0;
@@ -379,6 +404,7 @@ static void recover_unit(struct M68KState *ctx)
         kprintf("[MMU] Access fault at unknown location, PC=%p, LR=%p, address %08x\n",
             mmu040_host_pc, mmu040_host_lr, mmu040_fault.addr);
         M68K_PrintContext(ctx);
+        crash_report("access fault at unknown location");
         while (1) __asm__ volatile("wfe");
     }
 
@@ -430,6 +456,8 @@ static void interpreter_loop(struct M68KState *ctx)
         if (unlikely(ctx->INT64 != 0))
             process_irq(ctx);
 
+        log_poll(ctx);
+
         /* Back to translated code as soon as possible, e.g. in the handler of trace exception */
     } while (likely(ARMCode != NULL) && ((getSR() & (SR_T0 | SR_T1)) != 0 || (getCACR() & CACR_IE) == 0));
 }
@@ -452,6 +480,8 @@ static void jit_loop(struct M68KState *ctx)
             mmu040_remap_pending = 0;
             M68K_LRUInvalidateSpaces(spaces);
         }
+
+        log_poll(ctx);
 
         if (unlikely(PC & 1))
         {
@@ -569,6 +599,7 @@ bool mmu040_update_mode(struct M68KState *ctx)
     if (wanted != (mmu040_active != 0))
     {
         M68K_SaveContext(ctx);
+        mmu040_log_flush();
         M68K_FlushAllUnits();
         kprintf("[MMU] 68040 MMU %s at PC=%08x: TC=%04x URP=%08x SRP=%08x ITT0=%08x ITT1=%08x DTT0=%08x DTT1=%08x\n",
             wanted ? "on" : "off", ctx->PC, ctx->TCR, ctx->URP, ctx->SRP, ctx->ITT0, ctx->ITT1, ctx->DTT0, ctx->DTT1);

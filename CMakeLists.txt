@@ -131,6 +131,7 @@ set(EMU68_FILES
     src/M68k_MMU040.c
     src/M68k_Fetch.c
     src/M68k_AccessFault.c
+    src/M68k_MMULog.c
     src/TranslatorContext.cpp
     src/PPC_Translator.cpp
     src/PPC_ExecutionLoop.cpp
@@ -238,6 +239,7 @@ set_source_files_properties(
     src/M68k_MMU040.c
     src/M68k_Fetch.c
     src/M68k_AccessFault.c
+    src/M68k_MMULog.c
     src/aarch64/mmu_shadow.c
     src/aarch64/mmu_abort.c
     PROPERTIES COMPILE_FLAGS "${M68K_FIXED_REGS} -mgeneral-regs-only -D_REGLOCK_H")

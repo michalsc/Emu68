@@ -15,6 +15,7 @@
 #include "devicetree.h"
 #include "globals.h"
 #include "spinlock.h"
+#include <emu68/aarch64/shadow.h>
 #include <emu68/m68k/mmu040.h>
 
 #define DV2P(x) /* if (is_serial_up()) { x ;} */ /* x */
@@ -272,7 +273,7 @@ static void set_l1_entry(uintptr_t virt, uint64_t new_desc, int bbm)
             *slots[i] = 0;
         }
         if (kernel_idx >= 0)
-            mmu040_kernel_l1_changed(kernel_idx, 0);
+            shadow_kernel_l1_changed(kernel_idx, 0);
         mmu_tlb_flush_all();
     }
  
@@ -280,7 +281,7 @@ static void set_l1_entry(uintptr_t virt, uint64_t new_desc, int bbm)
         *slots[i] = new_desc;
     }
     if (kernel_idx >= 0)
-        mmu040_kernel_l1_changed(kernel_idx, new_desc);
+        shadow_kernel_l1_changed(kernel_idx, new_desc);
  
     mmu_publish();
 }

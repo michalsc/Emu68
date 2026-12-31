@@ -2253,8 +2253,11 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
     cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
+    bool mmu_abort = false;
+
     if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(mmu040_active) && cpu_id == 0)
     {
+        mmu_abort = true;
         handled = mmu040_data_abort(ctx, elr, esr, far);
     }
     else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
@@ -2431,6 +2434,9 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
             kprintf("[JIT:SYS]  X%02d=%p   X%02d=%p\n", 2*i, SYSGetValueFromReg(2*i, ctx), 
                                                         2*i+1, SYSGetValueFromReg(2*i+1, ctx));
         }
+
+        if (mmu040_active)
+            mmu040_log_crash(cpu_id, mmu_abort, elr, esr, far);
         
         while(1) { __asm__ volatile("wfe"); };
     }
