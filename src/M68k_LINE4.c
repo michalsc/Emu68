@@ -2597,12 +2597,14 @@ static uint32_t EMIT_MOVEUSP(struct TranslatorContext *ctx, uint16_t opcode)
 
 static uint32_t EMIT_JSR(struct TranslatorContext *ctx, uint16_t opcode)
 {
+    uint8_t mode = opcode & 0x3f;
     uint8_t ext_words = 0;
     uint8_t ea = 0xff;
     uint8_t sp = 0xff;
 
     sp = RA_MapM68kRegister(ctx, 15);
-    EMIT_LoadFromEffectiveAddress(ctx, 0, &ea, opcode & 0x3f, &ext_words, 1, NULL);
+    /* Keep the original A7 when the push changes the stack pointer. */
+    EMIT_LoadFromEffectiveAddress(ctx, 0, &ea, mode, &ext_words, mode != 0x17, NULL);
     EMIT_AdvancePC(ctx, 2 * (ext_words + 1));
     EMIT_FlushPC(ctx);
     EMIT(ctx, str_offset_preindex(sp, REG_PC, -4));
