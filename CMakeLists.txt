@@ -309,10 +309,15 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
         include_directories(src/bcm2712)
         install(FILES
             ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-5-b.dtb
+            ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-500.dtb
             ${CMAKE_SOURCE_DIR}/firmware/bcm2712d0-rpi-5-b.dtb
             ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-cm5-cm5io.dtb
             ${CMAKE_SOURCE_DIR}/firmware/bcm2712-rpi-cm5l-cm5io.dtb
             DESTINATION .
+        )
+        install(FILES
+            ${CMAKE_SOURCE_DIR}/firmware/dwc2.dtbo
+            DESTINATION overlays/
         )
         if(${VARIANT} STREQUAL "pistorm")
             list(APPEND TARGET_FILES
