@@ -355,9 +355,10 @@ packed_t DoubleToPacked(double value, int k)
     {
         ret.c[0] |= 0x7f;
         ret.c[1] = 0xff;
+        /* A signalling NaN is stored quiet: the bit below the explicit integer bit is set */
         if (mant)
         {
-            ret.i[1] = 0x80000000 | (uint32_t)(mant >> 21);
+            ret.i[1] = 0xc0000000 | (uint32_t)(mant >> 21);
             ret.i[2] = (uint32_t)(mant << 11);
         }
         return ret;
