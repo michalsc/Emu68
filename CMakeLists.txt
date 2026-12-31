@@ -69,6 +69,8 @@ set(BASE_FILES
     src/cache.c
     src/globals.c
     src/address_space.c
+    src/device_map.c
+    src/guest_tree.c
 )
 
 set(INTERPRETER_FILES
@@ -274,6 +276,7 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
     message("-- Selected target machine: ${TARGET}")
     if(${TARGET} STREQUAL "raspi64")
         list(APPEND TARGET_FILES src/raspi/start_rpi64.c)
+        list(APPEND TARGET_FILES src/raspi/guest_tree_rpi.c)
         list(APPEND TARGET_FILES src/raspi/support_rpi.c)
         list(APPEND TARGET_FILES src/raspi/topaz.c)
         download_raspi_firmware()
@@ -302,6 +305,8 @@ if (${TARGET} IN_LIST SUPPORTED_TARGETS)
     elseif(${TARGET} STREQUAL "bcm2712")
         list(APPEND TARGET_FILES
             src/bcm2712/start_bcm2712.c
+            src/bcm2712/guest_tree_bcm2712.c
+            src/bcm2712/legacy_bcm2712.c
             src/bcm2712/support_bcm2712.c
             src/bcm2712/bcm2712_hdmi.c
             src/raspi/topaz.c
