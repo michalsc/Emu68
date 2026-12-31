@@ -110,9 +110,10 @@ int __rem_pio2(double x, double *y)
 	}
 	if (ix < 0x413921fb) {  /* |x| ~< 2^20*(pi/2), medium size */
 medium:
-		/* rint(x/(pi/2)), Assume round-to-nearest. */
-		fn = x*invpio2 + 0x1.8p52;
-		fn = fn - 0x1.8p52;
+		/* rint(x/(pi/2)) in round-to-nearest, whatever the rounding mode of FPCR: adding and
+		   subtracting 0x1.8p52 rounds in the current mode, so a directed mode could pick the
+		   next quadrant and leave |y| above pi/4 for the kernels */
+		__asm__("frintn %d0, %d1" : "=w"(fn) : "w"(x*invpio2));
 		n = (int32_t)fn;
 		r = x - fn*pio2_1;
 		w = fn*pio2_1t;  /* 1st round, good to 85 bits */
