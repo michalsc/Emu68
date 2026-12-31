@@ -68,6 +68,15 @@ struct PPCState
     uint32_t BASEREG;
     uint8_t * M68K_FLAG;
     JumpTarget * JUMP_CACHE;
+
+    /*
+        OEA memory management, as in PowerPC 750. The values are stored and read back only, there
+        is no translation yet. Cleared on reset together with the rest of the state.
+    */
+    uint32_t SDR1;
+    uint32_t SR[16];
+    uint32_t IBAT[8];       /* IBAT0U, IBAT0L, ... IBAT3L - in SPR order */
+    uint32_t DBAT[8];       /* DBAT0U, DBAT0L, ... DBAT3L */
 };
 
 #define MSR_LE      0x000001

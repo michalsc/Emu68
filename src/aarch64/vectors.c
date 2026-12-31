@@ -19,6 +19,7 @@
 #include "intc.h"
 #include "globals.h"
 #include <emu68/m68k/mmu040.h>
+#include <emu68/aarch64/cores.h>
 
 #define FULL_CONTEXT 0
 
@@ -2255,7 +2256,7 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
 
     bool mmu_abort = false;
 
-    if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(mmu040_active) && cpu_id == 0)
+    if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(mmu040_active) && cpu_id == emu68_m68k_core)
     {
         mmu_abort = true;
         handled = mmu040_data_abort(ctx, elr, esr, far);
@@ -2277,7 +2278,7 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     {
         handled = 1;
 
-        if ((esr & 0xffff) >= MMU040_SVC_RESTART && cpu_id == 0)
+        if ((esr & 0xffff) >= MMU040_SVC_RESTART && cpu_id == emu68_m68k_core)
         {
             handled = mmu040_restart_from_svc(ctx, elr, esr & 0xffff);
         }
@@ -2454,8 +2455,8 @@ void IRQHandler(uint32_t , uint64_t *)
     /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
     cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
-    /* Core 3 received IRQ */
-    if (cpu_id == 3) {
+    /* Core of the PPC received IRQ */
+    if (cpu_id == emu68_ppc_core) {
         uint64_t tmp;
         uint32_t id = 0;
 
@@ -2499,10 +2500,10 @@ void IRQHandler(uint32_t , uint64_t *)
             gic_write_eoir(id);
         }
 
-        kprintf("[JIT:SYS] Unexpected IRQ %d on CPU3, timer control %d\n", id & 0x3ff, (uint32_t)tmp);
+        kprintf("[JIT:SYS] Unexpected IRQ %d on CPU%d (PPC), timer control %d\n", id & 0x3ff, (uint32_t)cpu_id, (uint32_t)tmp);
         return;
     }
-    else if (cpu_id == 0)
+    else if (cpu_id == emu68_m68k_core)
     {
         uint32_t id = 0;
         void M68kReportInterrupt(int);

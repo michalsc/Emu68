@@ -27,6 +27,7 @@
 #include "doorbell.h"
 #include "cache.h"
 #include "mmu.h"
+#include <emu68/aarch64/cores.h>
 
 #define jit_tlsf DO_NOT_USE_jit_tlsf
 
@@ -388,7 +389,11 @@ extern "C" void InitPPC()
     /* Init spinlock as busy */
     PPCStart.lock = 1;
 
-    kprintf("[PPC] InitPPC()\n");
+    /* Exception and interrupt handlers find the PPC by this core */
+    emu68_ppc_core = emu68_core_id();
+    __asm__ volatile("dsb ish":::"memory");
+
+    kprintf("[PPC] InitPPC() on CPU%d\n", emu68_ppc_core);
 
     kprintf("[PPC] Setting up LRU\n");
 

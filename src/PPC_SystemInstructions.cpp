@@ -116,7 +116,7 @@ static bool isReadableSPR(uint32_t spr)
         case 18:            /* DSISR */
         case 19:            /* DAR */
         case 22:            /* DEC */
-        case 25:            /* SDR1 - not implemented */
+        case 25:            /* SDR1 - stored only */
         case 26:            /* SRR0 */
         case 27:            /* SRR1 */
         case 268:           /* TBL, user read - same as mftb */
@@ -124,7 +124,7 @@ static bool isReadableSPR(uint32_t spr)
         case 272 ... 279:   /* SPRG0..SPRG7 */
         case 282:           /* EAR - not implemented */
         case 287:           /* PVR */
-        case 528 ... 543:   /* IBAT0..IBAT3, DBAT0..DBAT3 - not implemented */
+        case 528 ... 543:   /* IBAT0..IBAT3, DBAT0..DBAT3 - stored only */
         case 900 ... 906:   /* Emu68 counters */
         case 916 ... 921:   /* Emu68 JIT status and control */
         case 936 ... 943:   /* Performance monitor, user access - not implemented */
@@ -289,6 +289,105 @@ int mtmsr(PPCTranslatorContext *tc, uint32_t opcode)
     return 1;
 }
 
+/*
+    mtsr, mtsrin, mfsr and mfsrin. Segment registers are stored only, there is no translation yet.
+    The indexed forms take the register number from bits 0-3 of rB.
+*/
+static int segmentRegister(PPCTranslatorContext *tc, uint32_t opcode, bool write, bool indexed)
+{
+    /* Sanity check: reserved fields */
+    if (opcode & (indexed ? 0x001f0001 : 0x0010f801)) return -1;
+
+    uint8_t reg = (opcode >> 21) & 31;
+
+    SupervisorCheck sc(tc);
+
+    GPR ctx = tc->getCTX();
+
+    if (indexed) {
+        /* The index is taken before rD is written, mfsrin may use the same register for both */
+        GPR reg_rb = tc->mapGPRForRead((opcode >> 11) & 31);
+        GPR index = GPR::allocate();
+        GPR base = GPR::allocate();
+
+        tc->emit({
+            lsr(index, reg_rb, 28),
+            add64_immed(base, ctx, __builtin_offsetof(PPCState, SR))
+        });
+
+        if (write) {
+            GPR reg_rs = tc->mapGPRForRead(reg);
+            tc->emit(str_regoffset(base, reg_rs, index, UXTW, 1));
+        } else {
+            GPR reg_rd = tc->mapGPRForWrite(reg);
+            tc->emit(ldr_regoffset(base, reg_rd, index, UXTW, 1));
+        }
+    } else {
+        uint32_t offset = __builtin_offsetof(PPCState, SR) + 4 * ((opcode >> 16) & 15);
+
+        if (write) {
+            GPR reg_rs = tc->mapGPRForRead(reg);
+            tc->emit(str_offset(ctx, reg_rs, offset));
+        } else {
+            GPR reg_rd = tc->mapGPRForWrite(reg);
+            tc->emit(ldr_offset(ctx, reg_rd, offset));
+        }
+    }
+
+    tc->advancePC(4);
+
+    return 1;
+}
+
+int mtsr(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    return segmentRegister(tc, opcode, true, false);
+}
+
+int mtsrin(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    return segmentRegister(tc, opcode, true, true);
+}
+
+int mfsr(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    return segmentRegister(tc, opcode, false, false);
+}
+
+int mfsrin(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    return segmentRegister(tc, opcode, false, true);
+}
+
+/*
+    tlbie. There is no translation yet, so there is nothing to drop. Only the privilege is checked,
+    in user mode PowerPC 750 raises the program exception.
+*/
+int tlbie(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    /* Sanity check: only rB is used */
+    if (opcode & 0x03ff0001) return -1;
+
+    SupervisorCheck sc(tc);
+
+    tc->advancePC(4);
+
+    return 1;
+}
+
+/* tlbsync. A single PPC drops its translations synchronously, nothing to wait for */
+int tlbsync(PPCTranslatorContext *tc, uint32_t opcode)
+{
+    /* Sanity check */
+    if (opcode & 0x03fff801) return -1;
+
+    SupervisorCheck sc(tc);
+
+    tc->advancePC(4);
+
+    return 1;
+}
+
 int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */
@@ -325,6 +424,15 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                     /* Set 1 to CNTP_CTL_EL0 to enable timer and unmask interrupt */
                     msr(tmp, sys_CNTP_CTL_EL0)
                 });
+                break;
+            case 25:    /* SDR1 */
+                tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, SDR1)));
+                break;
+            case 528 ... 535:   /* IBAT0U..IBAT3L */
+                tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, IBAT) + 4 * (spr - 528)));
+                break;
+            case 536 ... 543:   /* DBAT0U..DBAT3L */
+                tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, DBAT) + 4 * (spr - 536)));
                 break;
             case 26:    /* SRR0 */
                 tc->emit({
@@ -459,6 +567,15 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                 break;
             case 22:    /* DEC */
                 tc->emit(mrs(reg_rd, sys_CNTP_TVAL_EL0));
+                break;
+            case 25:    /* SDR1 */
+                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, SDR1)));
+                break;
+            case 528 ... 535:   /* IBAT0U..IBAT3L */
+                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, IBAT) + 4 * (spr - 528)));
+                break;
+            case 536 ... 543:   /* DBAT0U..DBAT3L */
+                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, DBAT) + 4 * (spr - 536)));
                 break;
             case 26:    /* SRR0 */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, SRR0)));
