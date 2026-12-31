@@ -2656,8 +2656,8 @@ uint32_t EMIT_CAS(struct TranslatorContext *ctx, uint16_t opcode)
                 strh_offset(rn2, du2, 0),
                 strh_offset(rn1, du1, 0),
                 b(3),
-                bfxil(dc1, val1, 16, 16),
-                bfxil(dc2, val2, 16, 16)
+                bfxil(dc2, val2, 16, 16),
+                bfxil(dc1, val1, 16, 16)
             );
 
             RA_FreeARMRegister(ctx, tmp1);
@@ -2677,8 +2677,8 @@ uint32_t EMIT_CAS(struct TranslatorContext *ctx, uint16_t opcode)
                 str_offset(rn2, du2, 0),
                 str_offset(rn1, du1, 0),
                 b(3),
-                mov_reg(dc1, val1),
-                mov_reg(dc2, val2)
+                mov_reg(dc2, val2),
+                mov_reg(dc1, val1)
             );
         }
 

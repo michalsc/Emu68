@@ -740,12 +740,14 @@ void CAS2(uint32_t)
             *p2 = getD<Type>(du2);
             *p1 = getD<Type>(du1);
         } else {
-            setD<Type>(dc1, v1);
+            /* If both registers are the same, memory operand 1 wins. */
             setD<Type>(dc2, v2);
+            setD<Type>(dc1, v1);
         }
 
         SR = (SR & ~SR_NZVC) | ccr2;
     } else {
+        setD<Type>(dc2, v2);
         setD<Type>(dc1, v1);
         SR = (SR & ~SR_NZVC) | ccr1;
     }
