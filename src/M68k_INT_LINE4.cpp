@@ -1294,7 +1294,7 @@ struct EAFieldMM : FieldBase<BitOffset, 6> {
     static constexpr bool valid() {
         constexpr unsigned mode = V >> 3, reg = V & 7;
         if constexpr (Write) return MemoryMode<mode> && DestEA7<mode, reg> && !PostIncMode<mode>;
-        else                 return MemoryMode<mode> && SourceEA7<mode, reg> && !PreDecMode<mode>;
+        else                 return MemoryMode<mode> && !PreDecMode<mode> && (mode != 7 || reg < 4);
     }
 
     static constexpr bool hot(unsigned v) {
