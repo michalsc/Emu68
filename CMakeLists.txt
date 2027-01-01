@@ -131,10 +131,12 @@ set(EMU68_FILES
     src/M68k_MMU040.c
     src/M68k_Fetch.c
     src/M68k_AccessFault.c
+    src/M68k_MMULog.c
     src/TranslatorContext.cpp
     src/PPC_Translator.cpp
     src/PPC_ExecutionLoop.cpp
     src/PPC_TranslatorContext.cpp
+    src/PPC_CodeFetch.cpp
     src/PPC_LoadStore.cpp
     src/PPC_FPU.cpp
     src/PPC_SystemInstructions.cpp
@@ -238,12 +240,15 @@ set_source_files_properties(
     src/M68k_MMU040.c
     src/M68k_Fetch.c
     src/M68k_AccessFault.c
+    src/M68k_MMULog.c
     src/aarch64/mmu_shadow.c
     src/aarch64/mmu_abort.c
+    src/aarch64/ppc_abort.c
+    src/aarch64/ppc_mmu750.c
     PROPERTIES COMPILE_FLAGS "${M68K_FIXED_REGS} -mgeneral-regs-only -D_REGLOCK_H")
 
 # TODO: PPC need a check which regs need really to be saved here...
-set_source_files_properties(src/PPC_Translator.cpp PROPERTIES COMPILE_FLAGS 
+set_source_files_properties(src/PPC_Translator.cpp src/PPC_CodeFetch.cpp PROPERTIES COMPILE_FLAGS 
     "-fcall-used-x4 -fcall-used-x5 -fcall-used-x6 -fcall-used-x7 -fcall-used-x8 \
      -fcall-used-x9 -fcall-used-x10 -fcall-used-x11 -ffixed-x12 -ffixed-x18  \
      -ffixed-x19 -ffixed-x20 -ffixed-x21 -ffixed-x22 -ffixed-x23 -ffixed-x24 -ffixed-x25 -ffixed-x26 \
@@ -440,6 +445,8 @@ list(APPEND ARCH_FILES
     src/aarch64/mmu.c
     src/aarch64/mmu_shadow.c
     src/aarch64/mmu_abort.c
+    src/aarch64/ppc_abort.c
+    src/aarch64/ppc_mmu750.c
     src/aarch64/RegisterAllocator64.c
     src/aarch64/vectors.c
     src/aarch64/intc.c

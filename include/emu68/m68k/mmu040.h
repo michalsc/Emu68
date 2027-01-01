@@ -180,8 +180,8 @@ void mmu040_shadow_flush_nonglobal(void);
 void mmu040_shadow_flush_all(void);
 void mmu040_shadow_switch(bool super);
 bool mmu040_shadow_is_super(void);
+void mmu040_shadow_log_stats(void);
 void mmu040_check_map_changed(void);
-void mmu040_kernel_l1_changed(int idx, uint64_t desc);
 
 /* M68k_Fetch.c */
 const void *mmu040_fetch(uint32_t va, unsigned size);
@@ -215,7 +215,46 @@ int mmu040_guard_call(void *code);
 
 /* aarch64/mmu_abort.c */
 int mmu040_data_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far);
+/* Why the last data abort was not handled, MMU040_ABORT_* */
+extern uint32_t mmu040_abort_reason;
 int mmu040_restart_from_svc(uint64_t *ctx, uint64_t elr, uint32_t code);
+
+/*
+    M68k_MMULog.c - log of the 68040 MMU.
+
+    mmu040_log() may be called from anywhere on CPU core 0, also with live 68k registers and from
+    the data abort handler: it only stores the event. The events are printed by mmu040_log_flush(),
+    from the MMU main loop with the 68k context saved. The last events are kept for crash reports.
+
+    Level, from property "mmu-log" of /emu68/diag: 0 - crash reports only, 1 (default) - important
+    events, access faults limited, 2 (also "mmu-log" without value) - all events.
+*/
+enum mmu040_log_event {
+    MMU040_EV_FAULT = 0,        /* a: address, b: SSW, c: PC, d: SR | write-back pending << 16 */
+    MMU040_EV_JIT_READ,         /* a: address read by the JIT translator directly */
+    MMU040_EV_POOL_FULL,        /* a: tables in the pool */
+    MMU040_EV_POOL_PEAK,        /* a: tables in use, b: tables in the pool */
+    MMU040_EV_MAP_CHANGED,
+    MMU040_EV_REG,              /* a: control register, b: old value, c: new value */
+    MMU040_EV_PFLUSHA,
+    MMU040_EV_PFLUSHAN,
+    MMU040_EV_COUNT
+};
+
+enum mmu040_abort_reason {
+    MMU040_ABORT_NONE = 0,
+    MMU040_ABORT_UNGUARDED,     /* 68k memory accessed by Emu68 outside of a guard */
+    MMU040_ABORT_NOT_68K,       /* address outside of 68k address space */
+    MMU040_ABORT_UNKNOWN_INSN,  /* instruction could not be decoded */
+};
+
+extern uint32_t mmu040_log_level;
+extern volatile uint32_t mmu040_log_pending;
+void mmu040_log(uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+void mmu040_log_flush(void);
+void mmu040_log_history(unsigned count);
+void mmu040_log_state(const char *why);
+void mmu040_log_crash(uint32_t cpu, bool mmu_abort, uint64_t elr, uint64_t esr, uint64_t far);
 
 /* M68k_MMULoop.c */
 extern uint32_t mmu040_exception_taken;

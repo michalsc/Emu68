@@ -27,8 +27,85 @@
 #include "doorbell.h"
 #include "cache.h"
 #include "mmu.h"
+#include <emu68/aarch64/cores.h>
+#include <emu68/ppc/ppc_record.h>
+#include <emu68/ppc/ppc_mmu750.h>
+#include <emu68/ppc/ppc_mmu.h>
+#include <emu68/ppc/PPCCodeFetch.hpp>
+#include "devicetree.h"
+#include "globals.h"
 
 #define jit_tlsf DO_NOT_USE_jit_tlsf
+
+/*
+    Call of a translation unit, entry point in x12. Stack pointer and return address of the caller
+    are kept, so that the data abort handler can leave the unit from anywhere through
+    ppc_unit_landing (see src/aarch64/ppc_abort.c). Returns 0 when the unit has returned, 1 when it
+    was left through the landing; the PPC state is in its registers then and PC is set.
+*/
+extern "C" {
+uint64_t ppc_guard_frame[2];
+int ppc_unit_call(void);
+void ppc_unit_landing(void);
+/* The MMU registers are passed to the 750 translation as struct ppc_mmu_regs */
+#define MMU_REG_AT(field) (__builtin_offsetof(Emu68::PPC::PPCState, field) - __builtin_offsetof(Emu68::PPC::PPCState, SDR1))
+static_assert(MMU_REG_AT(SR) == __builtin_offsetof(ppc_mmu_regs, SR), "PPCState.SR");
+static_assert(MMU_REG_AT(IBAT) == __builtin_offsetof(ppc_mmu_regs, IBAT), "PPCState.IBAT");
+static_assert(MMU_REG_AT(DBAT) == __builtin_offsetof(ppc_mmu_regs, DBAT), "PPCState.DBAT");
+#undef MMU_REG_AT
+
+/* PPCState for the C part of the MMU. extern: a const at namespace scope has internal linkage otherwise */
+extern const struct ppc_state_offsets ppc_state_offsets;
+const struct ppc_state_offsets ppc_state_offsets = {
+    .fpr = __builtin_offsetof(Emu68::PPC::PPCState, FPR),
+    .msr = __builtin_offsetof(Emu68::PPC::PPCState, MSR),
+    .srr0 = __builtin_offsetof(Emu68::PPC::PPCState, SRR0),
+    .srr1 = __builtin_offsetof(Emu68::PPC::PPCState, SRR1),
+    .dar = __builtin_offsetof(Emu68::PPC::PPCState, DAR),
+    .dsisr = __builtin_offsetof(Emu68::PPC::PPCState, DSISR),
+    .mmu = __builtin_offsetof(Emu68::PPC::PPCState, SDR1),
+    .mmu_mode = __builtin_offsetof(Emu68::PPC::PPCState, MMU_MODE),
+    .tlbie_ea = __builtin_offsetof(Emu68::PPC::PPCState, TLBIE_EA),
+    .mmu_regs = __builtin_offsetof(Emu68::PPC::PPCState, MMU_REGS),
+    .int_mmu = __builtin_offsetof(Emu68::PPC::PPCState, INT.MMU),
+};
+extern uintptr_t ppc_jit_base;
+extern uintptr_t ppc_jit_size;
+extern uint32_t ppc_restart_interval;
+extern volatile uint32_t ppc_restarts;
+extern volatile uint32_t ppc_restarts_without_record;
+extern uint32_t ppc_chaos_interval;
+extern volatile uint32_t ppc_shadow_active;
+extern volatile uint32_t ppc_shadow_fills;
+extern volatile uint32_t ppc_shadow_drops;
+void ppc_shadow_start(void);
+void ppc_shadow_stop(void);
+void ppc_shadow_check(void);
+}
+
+__asm__(
+"       .globl  ppc_unit_call                   \n"
+"       .type   ppc_unit_call,%function         \n"
+"ppc_unit_call:                                 \n"
+"       adrp    x9, ppc_guard_frame             \n"
+"       add     x9, x9, :lo12:ppc_guard_frame   \n"
+"       mov     x10, sp                         \n"
+"       stp     x10, x30, [x9]                  \n"
+"       blr     x12                             \n"
+"       adrp    x9, ppc_guard_frame             \n"
+"       ldr     x30, [x9, :lo12:ppc_guard_frame + 8] \n"
+"       mov     w0, #0                          \n"
+"       ret                                     \n"
+"       .globl  ppc_unit_landing                \n"
+"       .type   ppc_unit_landing,%function      \n"
+"ppc_unit_landing:                              \n"
+"       adrp    x9, ppc_guard_frame             \n"
+"       add     x9, x9, :lo12:ppc_guard_frame   \n"
+"       ldp     x10, x30, [x9]                  \n"
+"       mov     sp, x10                         \n"
+"       mov     w0, #1                          \n"
+"       ret                                     \n"
+);
 
 namespace Emu68::PPC {
 
@@ -156,10 +233,22 @@ static __used__ void PrintContext(struct PPCState *ppc)
     kprintf("[PPC]             0x%08x, 0x%08x, 0x%08x, 0x%08x }\n", BE32(ppc->SPRG[4]), BE32(ppc->SPRG[5]), BE32(ppc->SPRG[6]), BE32(ppc->SPRG[7]));
 }
 
-static inline uint32_t * FindUnitQuick()
+/*
+    Address part of the unit key: PC, with bit 0 set for translated code (MSR[IR] = 1) and bit 1 for
+    translated code in user mode (MSR[PR] = 1): protection exists with translation only. Before the
+    guest has turned translation on both bits are always clear, nothing differs from before.
+*/
+static inline uint32_t CodeKey(const struct PPCState *ctx, uint32_t pc)
+{
+    const uint32_t ir = (ctx->MSR >> 5) & ppc_mmu_enabled;
+
+    return pc | ir | ((ir & (ctx->MSR >> 14)) << 1);
+}
+
+static inline uint32_t * FindUnitQuick(uint32_t key_pc)
 {
 #if EMU68_USE_LRU
-    uint32_t *code = cache.findBlock(PC);
+    uint32_t *code = cache.findBlock(key_pc);
 
     if (likely(code != NULL))
         return code;
@@ -174,12 +263,12 @@ static inline uint32_t * FindUnitQuick()
     } u;
 
     u.ptu_Epoch = GET_EPOCH();
-    u.ptu_PPCAddress = PC;
+    u.ptu_PPCAddress = key_pc;
 
     uint64_t key = u.ptu_Key;
 
     /* Perform search */
-    uint32_t hash = (PC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+    uint32_t hash = (key_pc >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
     Emu68::List<PPCTranslationUnit> &bucket = ICache[hash];
 
     /* Go through the list of translated units */
@@ -208,6 +297,26 @@ static inline struct PPCState *getCTX()
     return ctx;
 }
 
+/*
+    Drop all translation units, e.g. when the guest turns translation on: from then on every unit
+    needs recovery records. Context saved.
+*/
+static void FlushJIT(struct PPCState *ctx)
+{
+    jit_ppc.reset();
+    LRU.clear();
+    for (auto &b: ICache) {
+        b.clear();
+    }
+    cache.invalidateAll();
+    jump_cache.invalidateAll();
+
+    /* Chain slots and jump cache entries of the old units must not be used */
+    ctx->JIT_EPOCH++;
+    ctx->JIT_UNIT_COUNT = 0;
+    ctx->JIT_CACHE_FREE = jit_ppc.free_size();
+}
+
 void PPCMainLoop()
 {
     struct PPCState *ctx = GET_HOST_CTX();
@@ -226,6 +335,10 @@ void PPCMainLoop()
     {   
         ctx = GET_HOST_CTX();
 
+        /* Chaos mode: the main map may have been changed by the m68k side, shadow entries drop then */
+        if (unlikely(ppc_shadow_active))
+            ppc_shadow_check();
+
 #ifndef PISTORM_ANY_MODEL
         if (unlikely(PC == 0)) {
             saveContext(ctx);
@@ -241,6 +354,41 @@ void PPCMainLoop()
                 ctx->INT64 = 0ULL;
                 saveContext(ctx);
                 return;
+            }
+
+            /* MMU registers or MSR[DR]/MSR[PR] changed, tlbie, or DSI: see src/aarch64/ppc_abort.c */
+            if (ctx->INT.MMU) {
+                const uint64_t t0 = ppc_mmu_cycles();
+
+                ctx->INT.MMU = 0;
+                ppc_mmu_trips++;
+
+                if (unlikely(ppc_mmu_work(ctx))) {
+                    /* Translation turned on: shadow tables on, and all units have to get records */
+                    saveContext(ctx);
+                    ppc_mmu_enable(ctx);
+                    FlushJIT(ctx);
+                    loadContext(ctx);
+#if EMU68_PPC_CHAINING
+                    slot = nullptr;
+#endif
+                }
+
+                /*
+                    Translation of code may have changed (tlbie, segment register, IBAT, SDR1): all
+                    units are verified again through the new translation before they run, as after
+                    icbi. Translated code that is not there any more ends in an ISI then.
+                */
+                if (ppc_code_changed) {
+                    ppc_code_changed = 0;
+                    cache.invalidateAll();
+                    ctx->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(ctx->JIT_EPOCH);
+#if EMU68_PPC_CHAINING
+                    slot = nullptr;
+#endif
+                }
+
+                ppc_mmu_trip_cycles += ppc_mmu_cycles() - t0;
             }
 
             uint32_t vector = 0;
@@ -296,11 +444,16 @@ void PPCMainLoop()
 
                 /* Set PC to new vector */
                 PC = vector;
+
+                /* Translation is off now */
+                if (unlikely(ppc_shadow_active))
+                    ppc_mmu_sync(ctx);
             }
         }
 
-        /* Find unit in the hashtable based on the PC value */
-        uint32_t *code = FindUnitQuick();
+        /* Find unit in the hashtable based on the PC value, and MSR[IR] */
+        const uint32_t key_pc = CodeKey(ctx, PC);
+        uint32_t *code = FindUnitQuick(key_pc);
 
         /* Unit does not exist? It has to be verified or translated first */
         if (unlikely(code == NULL))
@@ -312,14 +465,14 @@ void PPCMainLoop()
 
             /* Perform search without testing Epoch */
             PPCTranslationUnit *node = nullptr;
-            uint32_t hash = (copyPC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+            uint32_t hash = (key_pc >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
             auto bucket = &ICache[hash];
 
             /* Go through the list of translated units */
             for(auto n: *bucket)
             {
                 /* Check if unit is found */
-                if (n->ptu_PPCAddress == copyPC)
+                if (n->ptu_PPCAddress == key_pc)
                 {
                     /* Node found, most likely Epoch broken */
                     node = ppcVerifyUnit(n);
@@ -328,6 +481,34 @@ void PPCMainLoop()
             }
 
             if (node == NULL) {
+                /*
+                    The code has to be fetched first. With MSR[IR] = 1 the entry may not be translatable:
+                    ISI, the guest continues at its handler. PPC_GetTranslationUnit() reads through
+                    code_fetch as prepared here.
+                */
+                struct PPCState *state = getCTX();
+                const uint32_t cause = code_fetch.begin(state, copyPC, key_pc & 1, key_pc & 2);
+
+                if (unlikely(cause)) {
+                    __asm__ volatile("clrex" ::: "memory");
+
+                    state->SRR0 = copyPC;
+                    state->SRR1 = (state->MSR & 0x87c0ffff) | cause;
+                    state->MSR &= MSR_IP | MSR_ILE | MSR_ME;
+                    state->PC = ((state->MSR & MSR_IP) ? 0xfff00000 : 0) | 0x400;
+                    ppc_mmu_sync(state);
+
+                    const uint32_t n = ++ppc_mmu_isi;
+                    if ((n & (n - 1)) == 0)
+                        kprintf("[PPC] MMU: ISI #%d at %08x, SRR1=%08x\n", n, copyPC, state->SRR1);
+
+                    loadContext(state);
+#if EMU68_PPC_CHAINING
+                    slot = nullptr;
+#endif
+                    continue;
+                }
+
                 /* Get the code. This never fails */
                 node = PPC_GetTranslationUnit((uint32_t *)(uintptr_t)copyPC);
             }
@@ -346,7 +527,7 @@ void PPCMainLoop()
             Previous unit was left through a chained exit. If the epoch has not changed since then
             (the unit with the slot still exists) and the exit leads here, link it with this unit.
         */
-        if (slot != nullptr && slot_epoch == ctx->JIT_EPOCH && slot->cs_PPCAddress == PC)
+        if (slot != nullptr && slot_epoch == ctx->JIT_EPOCH && slot->cs_PPCAddress == key_pc)
         {
             slot->cs_HostEntry = (uintptr_t)code;
             slot->cs_Epoch = slot_epoch;
@@ -354,13 +535,40 @@ void PPCMainLoop()
         /* The target of the exit was not known, let the code find it in the jump cache next time */
         else if (slot == nullptr)
         {
-            jump_cache.insert(ctx->JIT_EPOCH, PC, code);
+            jump_cache.insert(ctx->JIT_EPOCH, key_pc, code);
         }
 #endif
 
         /* Load entry point into x12 and call the code */
         ARMCode = (void (*)())code;
-        ARMCode();
+        const int aborted = ppc_unit_call();
+
+        /* Left through the landing, PC points to the instruction to be executed again */
+        if (unlikely(aborted))
+        {
+            static uint32_t reported_restarts;
+            static uint32_t reported_dsi;
+            const uint32_t n = ppc_restarts;
+            const uint32_t d = ppc_mmu_dsi;
+
+            /* Report the test of the recovery now and then: 1st, 2nd, 4th... restart */
+            if (n != reported_restarts && (n & (n - 1)) == 0) {
+                reported_restarts = n;
+                saveContext(ctx);
+                kprintf("[PPC] Restart #%d at %08x, %d without record, %d shadow fills, %d drops\n",
+                    n, ctx->PC, ppc_restarts_without_record, ppc_shadow_fills, ppc_shadow_drops);
+                loadContext(ctx);
+            }
+
+            /* DSI exceptions: 1st, 2nd, 4th... */
+            if (d != reported_dsi && (d & (d - 1)) == 0) {
+                reported_dsi = d;
+                saveContext(ctx);
+                kprintf("[PPC] MMU: DSI #%d, DAR=%08x DSISR=%08x SRR0=%08x, %d shadow fills\n",
+                    d, ppc_mmu_last_dar, ppc_mmu_last_dsisr, ctx->SRR0, ppc_shadow_fills);
+                loadContext(ctx);
+            }
+        }
 
 #if EMU68_PPC_CHAINING
         /*
@@ -368,7 +576,7 @@ void PPCMainLoop()
             code is executed from a read only mapping, clear the executable region bit.
         */
         slot = nullptr;
-        if ((uintptr_t)ARMCode != (uintptr_t)code)
+        if (!aborted && (uintptr_t)ARMCode != (uintptr_t)code)
         {
             slot = (ChainSlot *)((uintptr_t)ARMCode & ~0x0000001000000000ULL);
             slot_epoch = GET_HOST_CTX()->JIT_EPOCH;
@@ -388,7 +596,65 @@ extern "C" void InitPPC()
     /* Init spinlock as busy */
     PPCStart.lock = 1;
 
-    kprintf("[PPC] InitPPC()\n");
+    /* Exception and interrupt handlers find the PPC by this core */
+    emu68_ppc_core = emu68_core_id();
+    __asm__ volatile("dsb ish":::"memory");
+
+    kprintf("[PPC] InitPPC() on CPU%d\n", emu68_ppc_core);
+
+    ppc_jit_base = (uintptr_t)globals.ppc_jit_virt_base;
+    ppc_jit_size = (uintptr_t)dt_get_property_value_u32(dt_find_node("/emu68"), "ppc-jit-size", 0, FALSE) << 20;
+
+    /* Debug: recovery records in all units, see emu68/ppc/ppc_record.h */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-records")) {
+        ppc_records_enabled = 1;
+        ppc_records_forced = 1;
+        kprintf("[PPC] Recovery records enabled\n");
+    }
+
+    /*
+        Debug: test of the recovery. Every n-th data abort of the PPC (accesses to the Amiga bus) is
+        turned into a restart of the faulting instruction from the main loop, through its record.
+        The instruction faults again and is handled as usual then. Default n is 16.
+    */
+    /* Debug: cycles of the parts of a shadow space switch, measured when the guest turns translation on */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-switchbench")) {
+        ppc_switch_bench = 1;
+    }
+
+    /*
+        Debug: chaos mode. Shadow tables on the PPC core with identity translation: every page is
+        filled on first touch, every n-th fill restarts the instruction through its record instead,
+        every 256 * n fills all entries are dropped. Default n is 16.
+    */
+    /* Value 0 is off, as given through the ppc overlay (mmu_chaos=0, mmu_restart=0) */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-chaos")) {
+        uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-chaos", 16, FALSE);
+
+        if (n != 0) {
+            /* With 1 every fill would be restarted, forever */
+            if (n < 2) n = 2;
+
+            ppc_records_enabled = 1;
+            ppc_records_forced = 1;
+            ppc_chaos_interval = n;
+            kprintf("[PPC] Chaos mode: every %d. shadow fill restarts the instruction\n", n);
+        }
+    }
+
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-restart")) {
+        uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-restart", 16, FALSE);
+
+        if (n != 0) {
+            /* With 1 every fault would be restarted, forever */
+            if (n < 2) n = 2;
+
+            ppc_records_enabled = 1;
+            ppc_records_forced = 1;
+            ppc_restart_interval = n;
+            kprintf("[PPC] Recovery test: every %d. data abort restarts the instruction\n", n);
+        }
+    }
 
     kprintf("[PPC] Setting up LRU\n");
 
@@ -600,7 +866,12 @@ extern "C" void StartupPPC()
         /* Enable external interrupts on ARM - it doesn't mean PPC will get them */
         __asm__ volatile("msr daifclr, #7");
 
+        /* Chaos mode: shadow tables with identity translation, see src/aarch64/ppc_abort.c */
+        ppc_shadow_start();
+
         Emu68::PPC::PPCMainLoop();
+
+        ppc_shadow_stop();
 
         /* Mask ARM IRQs and stop the decrementer while parked for Amiga warm reset */
         __asm__ volatile("msr daifset, #7");

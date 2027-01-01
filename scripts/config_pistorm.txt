@@ -27,6 +27,8 @@ avoid_warnings=2
 # Back to settings for all Pi models
 [all]
 
+dtoverlay=ppc,lib_mmu,mmu_switchbench
+
 # CM4 users may use dtparam=ant2 to select external antenna. Otherwise, if this option is
 # commented out, internal antenna is selected (equals to: dtparam=ant1)
 # IMPORTANT: The line with "dtoverlay=" may be omitted if this is the first overlay-related

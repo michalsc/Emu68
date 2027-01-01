@@ -33,6 +33,8 @@ extern void mmu040_guard_landing(void);
 uint64_t mmu040_host_pc;
 uint64_t mmu040_host_lr;
 int32_t mmu040_host_insn;
+/* Why the last data abort was not handled, for the crash report */
+uint32_t mmu040_abort_reason;
 /* x0-x11, some of them may have 68k state which was not stored yet */
 uint64_t mmu040_host_regs[12];
 
@@ -532,6 +534,8 @@ int mmu040_data_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
     if (!mmu040_guarded && mmu040_jit_fetch && (half == 0 || half == 1 || half == 0xffffffff) &&
         decode(opcode, ctx, &a) && !a.write && !a.exclusive && !a.simd && a.size <= 8)
     {
+        mmu040_log(MMU040_EV_JIT_READ, (uint32_t)a.addr, 0, 0, 0);
+
         for (int i = 0; i < a.count; i++)
         {
             uint64_t v[2] = { 0, 0 };
@@ -550,8 +554,17 @@ int mmu040_data_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
     }
 
     /* Not an access of 68k code, it is an error of Emu68 */
-    if (!mmu040_guarded || (half != 0 && half != 1 && half != 0xffffffff))
+    if (half != 0 && half != 1 && half != 0xffffffff)
+    {
+        mmu040_abort_reason = MMU040_ABORT_NOT_68K;
         return 0;
+    }
+
+    if (!mmu040_guarded)
+    {
+        mmu040_abort_reason = MMU040_ABORT_UNGUARDED;
+        return 0;
+    }
 
     if (likely(fast_bus_access(ctx, elr, opcode)))
         return 1;
@@ -564,7 +577,10 @@ int mmu040_data_abort(uint64_t *ctx, uint64_t elr, uint64_t esr, uint64_t far)
     }
 
     if (!decode(opcode, ctx, &a))
+    {
+        mmu040_abort_reason = MMU040_ABORT_UNKNOWN_INSN;
         return 0;
+    }
 
     const bool super = mmu040_shadow_is_super();
     const uint32_t va = a.addr;

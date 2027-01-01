@@ -34,6 +34,8 @@
 #include "globals.h"
 #include "address_space.h"
 #include "guest_tree.h"
+#include <emu68/m68k/mmu040.h>
+#include <emu68/aarch64/cores.h>
 #ifdef PISTORM_ANY_MODEL
 #include "ps_protocol.h"
 #endif
@@ -339,6 +341,9 @@ void print_build_id()
 void M68K_StartEmu(void *addr, void *fdt);
 void __vectors_start(void);
 int limit_2g = 0;
+
+volatile uint32_t emu68_m68k_core = EMU68_NO_CORE;
+volatile uint32_t emu68_ppc_core = EMU68_NO_CORE;
 
 #ifdef PISTORM_ANY_MODEL
 #include "ps_protocol.h"
@@ -1961,6 +1966,11 @@ static void M68K_SetDefaults(struct M68KState *ctx)
         globals.debug_not_implemented = true;
     }
 
+    /* Log of the 68040 MMU: 0 - crash reports only, 1 - default, 2 - verbose (also without value) */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "mmu-log")) {
+        mmu040_log_level = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "mmu-log", 2, 0);
+    }
+
 
     /* Enable interpreter on start if requested through overlay */
     node = dt_find_node("/emu68/defaults");
@@ -2067,6 +2077,11 @@ void M68K_StartEmu(void *addr, void *fdt)
     uint64_t t1=0, t2=0;
     uint32_t m68k_pc;
     uint64_t cnt1 = 0, cnt2 = 0;
+
+    /* Exception and interrupt handlers find the m68k by this core */
+    emu68_m68k_core = emu68_core_id();
+    __asm__ volatile("dsb ish":::"memory");
+    kprintf("[BOOT] M68k runs on CPU%d\n", emu68_m68k_core);
 
 #if EMU68_HOUSEKEEPER_STATS
     m68k_counter_addr = &__m68k.IDLE_TIME;

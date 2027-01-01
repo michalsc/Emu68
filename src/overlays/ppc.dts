@@ -7,11 +7,29 @@
         __overlay__ {
             emu68: emu68 {
                 enable-ppc;
+
+                ppcdiag: diag {
+                    // PPC MMU switches, all off by default:
+                    // ppc-mmu-records      recovery records in all units
+                    // ppc-mmu-chaos = <n>  shadow tables with identity translation, every n-th
+                    //                      fill restarts the instruction (0: off)
+                    // ppc-mmu-restart = <n> every n-th data abort restarts the instruction (0: off)
+                    // ppc-mmu-switchbench  cycles of the parts of a shadow space switch, once
+                    // powerpc-mmu          powerpc.library runs the PPC with translation on
+                    // powerpc-mmu-test     as powerpc-mmu, plus its MMU tests before the first task
+                };
             };
         };
     };
 
     __overrides__ {
         jit_size = <&emu68>,"ppc-jit-size:0";
+
+        mmu_records = <&ppcdiag>,"ppc-mmu-records?";
+        mmu_chaos = <&ppcdiag>,"ppc-mmu-chaos:0";
+        mmu_restart = <&ppcdiag>,"ppc-mmu-restart:0";
+        mmu_switchbench = <&ppcdiag>,"ppc-mmu-switchbench?";
+        mmu = <&ppcdiag>,"powerpc-mmu?";
+        mmu_test = <&ppcdiag>,"powerpc-mmu-test?";
     };
 };

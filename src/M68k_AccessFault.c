@@ -495,6 +495,8 @@ void mmu040_reg_written(uint32_t cr, uint32_t old_value)
     if (new_value == old_value)
         return;
 
+    mmu040_log(MMU040_EV_REG, cr, old_value, new_value, 0);
+
     if (cr == 0x806 || cr == 0x807)
     {
         const bool super = (cr == 0x807);
@@ -527,6 +529,7 @@ void mmu040_pflush(uint32_t opcode, uint32_t addr)
         }
 
         case 2: /* PFLUSHAN */
+            mmu040_log(MMU040_EV_PFLUSHAN, 0, 0, 0, 0);
             mmu040_shadow_flush_nonglobal();
             for (int s = 0; s < 2; s++)
             {
@@ -540,6 +543,7 @@ void mmu040_pflush(uint32_t opcode, uint32_t addr)
             break;
 
         case 3: /* PFLUSHA */
+            mmu040_log(MMU040_EV_PFLUSHA, 0, 0, 0, 0);
             mmu040_shadow_flush_all();
             mmu040_mapping_changed();
             break;

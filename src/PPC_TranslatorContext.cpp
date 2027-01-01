@@ -15,6 +15,8 @@
 #include "PPC.h"
 #include "A64.h"
 #include "support.h"
+#include "tlsf.h"
+#include <emu68/ppc/PPCCodeFetch.hpp>
 
 namespace Emu68::PPC {
 
@@ -50,7 +52,15 @@ void PPCTranslatorContext::emitException(uint16_t type)
             handler before it has saved SRR0/SRR1, and overwrite them.
         */
         bic_immed(tmp, tmp, 2, 18),
+        /* Translation off, as every exception does */
+        bic_immed(tmp, tmp, 2, 28),
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR)),
+
+        /* Shadow space of the PPC follows MSR[DR] and MSR[PR], see src/aarch64/ppc_abort.c */
+        ldr_offset(ctx, REG_PC, __builtin_offsetof(PPCState, MMU_MODE)),
+        cbz(REG_PC, 3),
+        mov_immed_u16(REG_PC, 1, 0),
+        strb_offset(ctx, REG_PC, __builtin_offsetof(PPCState, INT.MMU)),
 
         /* Load new program counter */
         mov_immed_u16(REG_PC, type, 0),
@@ -171,7 +181,8 @@ void PPCTranslatorContext::emitChainJump(uint32_t *target)
 
     slot->cs_HostEntry = 0;
     slot->cs_Epoch = CHAIN_EPOCH_NONE;
-    slot->cs_PPCAddress = (uint32_t)(uintptr_t)target;
+    /* Bits 0 and 1: translated code, user mode, as in the unit key. The main loop links only units of the same kind */
+    slot->cs_PPCAddress = (uint32_t)(uintptr_t)target | code_fetch.keyBits();
 
     freeARMRegister(epoch);
     freeARMRegister(interrupts);
@@ -201,11 +212,15 @@ void PPCTranslatorContext::emitIndirectJump()
     uint8_t key = allocARMRegister();
     uint8_t target = allocARMRegister();
 
+    /* Translated code: bits 0 and 1 of the address in the key, as in the unit key. One instruction more */
+    const uint32_t key_bits = code_fetch.keyBits();
+    const bool translated = key_bits != 0;
+
     emit({
         /* Pending interrupts and epoch, the upper half of the latter is a part of the key */
         ldp64(ctx, tmp, key, __builtin_offsetof(PPCState, INT64)),
         ldr64_offset(ctx, target, __builtin_offsetof(PPCState, JUMP_CACHE)),
-        cbnz_64(tmp, 9),
+        cbnz_64(tmp, translated ? 10 : 9),
 
         /* Get the entry, the index is calculated in the same way as in JumpCache::get() */
         eor_reg(tmp, REG_PC, REG_PC, LSR, EMU68_PPC_JUMP_CACHE_BITS),
@@ -215,6 +230,13 @@ void PPCTranslatorContext::emitIndirectJump()
 
         /* Compare the key, go to the unit if it matches */
         bfi64(key, REG_PC, 0, 32),
+    });
+
+    /* 1 or 3: a run of one or two ones */
+    if (translated)
+        emit(orr64_immed(key, key, key_bits == 3 ? 2 : 1, 0, 1));
+
+    emit({
         cmp64_reg(tmp, key, LSL, 0),
         b_cc(A64_CC_NE, 2),
         br(target),
@@ -331,6 +353,8 @@ uint8_t PPCTranslatorContext::allocARMRegister()
             case FPSCRn: emit(mov_reg_to_simd(REG_FPSCR, rn->rn_ARM)); break;
             default: kprintf("[PPC] Illegal reg %d in IntMapGpr()\n", rn->rn_ARM);
         }
+
+        recordStored(rn->rn_RegNum, false);
     }
 
     free_pool.addTail(rn);
@@ -380,6 +404,8 @@ uint8_t PPCTranslatorContext::allocFPRegister()
         {
             kprintf("[PPC] Illegal reg %d in IntMapFpr()\n", rn->rn_ARM);
         }
+
+        recordStored(rn->rn_RegNum, true);
     }
 
     free_pool.addTail(rn);
@@ -545,6 +571,8 @@ void PPCTranslatorContext::flushAllFPRs()
             {
                 kprintf("[PPC] Illegal reg %d in FlushAllFPRs()\n", rn->rn_ARM);
             }
+
+            recordStored(rn->rn_RegNum, true);
         }
         
         /* Mark ARM register as free */
@@ -722,6 +750,7 @@ void PPCTranslatorContext::purgeFlushStore()
 void PPCTranslatorContext::flushAllGPRs()
 {
     struct RegisterNode *rn;//, *next;
+    uint64_t stored = 0;
 
     bzero(flush_store, sizeof(flush_store));
 
@@ -754,6 +783,8 @@ void PPCTranslatorContext::flushAllGPRs()
                 case FPSCRn: emit(mov_reg_to_simd(REG_FPSCR, rn->rn_ARM)); break;
                 default: kprintf("[PPC] Illegal reg %d in IntMapGpr()\n", rn->rn_ARM);
             }
+
+            stored |= 1ULL << rn->rn_RegNum;
         }
         
         /* Mark ARM register as free */
@@ -764,6 +795,12 @@ void PPCTranslatorContext::flushAllGPRs()
     }
 
     purgeFlushStore();
+
+    /* The stores to lanes were sorted, all of them are done behind the last one */
+    for (uint8_t reg = 0; stored != 0; reg++, stored >>= 1) {
+        if (stored & 1)
+            recordStored(reg, false);
+    }
 }
 
 void PPCTranslatorContext::storeDirtyGPRs()
@@ -834,6 +871,109 @@ static const char* regs[] = {
     "r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31",
     "cr", "xer", "lr", "ctr", "fpscr" };
 #endif
+void PPCTranslatorContext::recordsBegin(bool on)
+{
+    rec_on = on;
+    rec_overflow = false;
+    rec_insn_count = 0;
+    rec_reg_count = 0;
+
+    if (on && rec_insn == nullptr) {
+        rec_insn = (ppc_insn_record *)tlsf_malloc(tlsf, REC_MAX_INSN * sizeof(ppc_insn_record));
+        rec_regs = (uint32_t *)tlsf_malloc(tlsf, REC_MAX_REGS * sizeof(uint32_t));
+
+        if (rec_insn == nullptr || rec_regs == nullptr) {
+            kprintf("[PPC] No memory for recovery records\n");
+            rec_on = false;
+        }
+    }
+}
+
+/* Dirty registers at the start of the instruction, see emu68/ppc/ppc_record.h */
+void PPCTranslatorContext::recordInsn()
+{
+    if (!rec_on || rec_overflow)
+        return;
+
+    /* At most 21 integer-like registers (r14-r31, CR, XER, FPSCR) and 15 FPRs can be dirty at once */
+    if (rec_insn_count >= REC_MAX_INSN || rec_reg_count + 36 > REC_MAX_REGS) {
+        rec_overflow = true;
+        return;
+    }
+
+    ppc_insn_record &r = rec_insn[rec_insn_count++];
+
+    r.ppc = (uint32_t)(uintptr_t)tc_PPCCodePtr;
+    r.host_offset = tc_CodePtr - tc_CodeStart;
+    r.insn_count = tc_InsnCount;
+    r.regs = rec_reg_count;
+    r.nregs = 0;
+    r.pad = 0;
+
+    for (const auto rn : gpr_lru) {
+        if (rn->rn_Dirty) {
+            rec_regs[rec_reg_count++] = PPC_RREG(rn->rn_RegNum, false, rn->rn_ARM);
+            r.nregs++;
+        }
+    }
+
+    for (const auto rn : fpr_lru) {
+        if (rn->rn_Dirty) {
+            rec_regs[rec_reg_count++] = PPC_RREG(rn->rn_RegNum, true, rn->rn_ARM);
+            r.nregs++;
+        }
+    }
+}
+
+/*
+    Dirty register was written back to its home location, the host register may be used for anything
+    else from here on. Code between save() and restore() is not executed in place, it is ignored.
+*/
+void PPCTranslatorContext::recordStored(uint8_t reg, bool fpr)
+{
+    if (!rec_on || rec_overflow || rec_insn_count == 0 || !snapshots.isEmpty())
+        return;
+
+    const ppc_insn_record &r = rec_insn[rec_insn_count - 1];
+    const uint32_t wanted = reg | (fpr ? PPC_RREG_FPR : 0);
+
+    for (uint32_t i = r.regs; i < (uint32_t)r.regs + r.nregs; i++) {
+        uint32_t e = rec_regs[i];
+
+        if ((e & (0x3f | PPC_RREG_FPR)) == wanted && PPC_RREG_STORED(e) == PPC_RREG_NOT_STORED) {
+            rec_regs[i] = (e & 0xffff) | ((uint32_t)(tc_CodePtr - tc_CodeStart) << 16);
+            return;
+        }
+    }
+}
+
+uint32_t PPCTranslatorContext::recordsFinish()
+{
+    if (!rec_on || rec_insn_count == 0)
+        return 0;
+
+    if (rec_overflow) {
+        kprintf("[PPC] Too many recovery records, unit at %p has none\n", tc_PPCCodeStart);
+        return 0;
+    }
+
+    uint32_t *start = tc_CodePtr;
+    ppc_record *hdr = (ppc_record *)start;
+
+    hdr->magic[0] = PPC_RECORD_MAGIC0;
+    hdr->magic[1] = PPC_RECORD_MAGIC1;
+    hdr->code_words = start - tc_CodeStart;
+    hdr->count = rec_insn_count;
+    hdr->nregs = rec_reg_count;
+
+    memcpy(hdr->insn, rec_insn, rec_insn_count * sizeof(ppc_insn_record));
+    memcpy((void *)ppc_record_regs(hdr), rec_regs, rec_reg_count * sizeof(uint32_t));
+
+    tc_CodePtr = (uint32_t *)(ppc_record_regs(hdr) + rec_reg_count);
+
+    return tc_CodePtr - start;
+}
+
 uint32_t* PPCTranslatorContext::save()
 {
     RegisterSnapshot *snap = new RegisterSnapshot();

@@ -19,6 +19,12 @@
 #include "intc.h"
 #include "globals.h"
 #include <emu68/m68k/mmu040.h>
+#include <emu68/aarch64/cores.h>
+
+/* aarch64/ppc_abort.c */
+extern uint32_t ppc_restart_interval;
+int ppc_restart_test(uint64_t *frame, uint64_t elr);
+#include <emu68/ppc/ppc_mmu.h>
 
 #define FULL_CONTEXT 0
 
@@ -1234,7 +1240,7 @@ void SYSBusWrite(uint64_t phys, uint64_t size, uint64_t hi, uint64_t lo)
     SYSWriteValToAddr(hi, lo, size, phys);
 }
 
-int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr, uint64_t esr, uint64_t far)
+int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr, uint64_t esr, uint64_t far, int64_t delta)
 {
     int handled = 0;
     int size = 0;
@@ -1253,9 +1259,9 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
     D(kprintf("[JIT:SYS] Fage fault: opcode %08x, %s %p size %d\n", opcode, "write to", far, size));
 
     /**** MISC ****/
-    if ((opcode & 0xffffffe0) == 0xd50b7e20)
+    if ((opcode & 0xfff80000) == 0xd5080000)
     {
-        /* Cache flushes on PiStorm-mapped region, ignore */
+        /* Cache maintenance by address (DC CIVAC from dcbf, DC CVAC from dcbst...) on PiStorm-mapped region, ignore */
         handled = 1;
     }
     /**** Floating point stores ****/
@@ -1273,7 +1279,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
         ptr += ((int16_t)(opcode >> 5)) >> 7;
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + delta);
     }
     /* STS/STD post- and pre-index*/
     else if ((opcode & 0xbfe00400) == 0xbc000400)
@@ -1293,7 +1299,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
         // Pre-index?
         if (pre_index) ptr += offset;
         
-        handled = SYSWriteValToAddr(value, 0, size, ptr);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + delta);
 
         if (!pre_index) ptr += offset;
 
@@ -1315,7 +1321,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
 
         ptr += ((opcode >> 10) & 0xfff) * size;
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + delta);
     }
     /* STS/STD reg */
     else if ((opcode & 0xbfe04c00) == 0xbc204800)
@@ -1356,7 +1362,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
                 rm <<= 3;
         }
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr + rm);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + rm + delta);
     }
     /**** Integer stores ****/
     /* STUR */
@@ -1370,7 +1376,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
         ptr += ((int16_t)(opcode >> 5)) >> 7;
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + delta);
     }
     /* STR immediate post-/pre-index */
     else if ((opcode & 0x3fe00400) == 0x38000400)
@@ -1390,7 +1396,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
         else
             value = SYSGetValueFromReg(opcode & 31, ctx);
         
-        handled = SYSWriteValToAddr(value, 0, size, ptr);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + delta);
         
         if (!pre_index) 
         {
@@ -1410,7 +1416,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
         uint16_t offset = ((opcode >> 10) & 0xfff) * size;
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr + offset);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + offset + delta);
     }
     /* STR register */
     else if ((opcode & 0x3fe00c00) == 0x38200800)
@@ -1455,7 +1461,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             }
         }
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr + rm);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + rm + delta);
     }
     /* ST(L)XR register - no exclusive in this case!!! But m68k bus does not support it anyway */
     else if ((opcode & 0x3fe07c00) == 0x08007c00)
@@ -1470,7 +1476,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
         // Mark the store as successful
         SYSPutValueToReg(0, (opcode >> 16) & 31, ctx);
 
-        handled = SYSWriteValToAddr(value, 0, size, ptr);
+        handled = SYSWriteValToAddr(value, 0, size, ptr + delta);
     }
     /* STP */
     else if ((opcode & 0x7fc00000) == 0x29000000)
@@ -1497,7 +1503,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             if (((opcode >> 10) & 31) != 31)
                 value |= (SYSGetValueFromReg((opcode >> 10) & 31, ctx)) & 0xFFFFFFFFULL;
 
-            handled = SYSWriteValToAddr(value, 0, 8, ptr);
+            handled = SYSWriteValToAddr(value, 0, 8, ptr + delta);
         }
         else
         {
@@ -1513,7 +1519,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             else
                 v.lo = SYSGetValueFromReg((opcode >> 10) & 31, ctx);
 
-            handled = SYSWriteValToAddr(v.hi, v.lo, 16, ptr);
+            handled = SYSWriteValToAddr(v.hi, v.lo, 16, ptr + delta);
         }
     }
     /* STP post index */
@@ -1541,7 +1547,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             if (((opcode >> 10) & 31) != 31)
                 value |= (SYSGetValueFromReg((opcode >> 10) & 31, ctx)) & 0xFFFFFFFFULL;
 
-            handled = SYSWriteValToAddr(value, 0, 8, ptr);
+            handled = SYSWriteValToAddr(value, 0, 8, ptr + delta);
         }
         else
         {
@@ -1557,7 +1563,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             else
                 v.lo = SYSGetValueFromReg((opcode >> 10) & 31, ctx);
 
-            handled = SYSWriteValToAddr(v.hi, v.lo, 16, ptr);
+            handled = SYSWriteValToAddr(v.hi, v.lo, 16, ptr + delta);
         }
         SYSPutValueToReg(ptr + offset, (opcode >> 5) & 31, ctx);
     }
@@ -1587,7 +1593,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             if (((opcode >> 10) & 31) != 31)
                 value |= (SYSGetValueFromReg((opcode >> 10) & 31, ctx)) & 0xFFFFFFFFULL;
 
-            handled = SYSWriteValToAddr(value, 0, 8, ptr);
+            handled = SYSWriteValToAddr(value, 0, 8, ptr + delta);
         }
         else
         {
@@ -1603,7 +1609,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
             else
                 v.lo = SYSGetValueFromReg((opcode >> 10) & 31, ctx);
 
-            handled = SYSWriteValToAddr(v.hi, v.lo, 16, ptr);
+            handled = SYSWriteValToAddr(v.hi, v.lo, 16, ptr + delta);
         }
         SYSPutValueToReg(ptr, (opcode >> 5) & 31, ctx);
     }
@@ -1620,7 +1626,7 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
 }
 
 
-int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr, uint64_t esr, uint64_t far)
+int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64_t spsr, uint64_t esr, uint64_t far, int64_t delta)
 {
     int handled = 0;
     int size = 0;
@@ -1642,7 +1648,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
     /* FLDS */
     if ((opcode & 0xfee00c00) == 0xbc400000)
     {
-        handled = SYSReadValFromAddr(&value, NULL, 4, far);
+        handled = SYSReadValFromAddr(&value, NULL, 4, far + delta);
         if (handled)
         {
             set_fpn_as_single(opcode & 31, value);
@@ -1654,7 +1660,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
         ptr += ((opcode >> 10) & 0xfff) * 4;
 
-        handled = SYSReadValFromAddr(&value, NULL, 4, ptr);
+        handled = SYSReadValFromAddr(&value, NULL, 4, ptr + delta);
         if (handled)
         {
             set_fpn_as_single(opcode & 31, value);
@@ -1668,7 +1674,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
 
         ptr += offset;
 
-        handled = SYSReadValFromAddr(&value, NULL, 4, ptr);
+        handled = SYSReadValFromAddr(&value, NULL, 4, ptr + delta);
         if (handled)
         {
             set_fpn_as_single(opcode & 31, value);
@@ -1681,7 +1687,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         int16_t offset = ((int16_t)(opcode >> 5)) >> 7;
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
 
-        handled = SYSReadValFromAddr(&value, NULL, 4, ptr);
+        handled = SYSReadValFromAddr(&value, NULL, 4, ptr + delta);
         if (handled)
         {
             set_fpn_as_single(opcode & 31, value);
@@ -1691,7 +1697,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
     /* FLDD */
     else if ((opcode & 0xfee00c00) == 0xfc400000)
     {
-        handled = SYSReadValFromAddr(&value, NULL, 8, far);
+        handled = SYSReadValFromAddr(&value, NULL, 8, far + delta);
         if (handled)
         {
             set_fpn_as_double(opcode & 31, value);
@@ -1703,7 +1709,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
         ptr += ((opcode >> 10) & 0xfff) * 8;
 
-        handled = SYSReadValFromAddr(&value, NULL, 8, ptr);
+        handled = SYSReadValFromAddr(&value, NULL, 8, ptr + delta);
         if (handled)
         {
             set_fpn_as_double(opcode & 31, value);
@@ -1712,7 +1718,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
     /* FLDD reg offset */
     else if ((opcode & 0xfee00c00) == 0xfc600800)
     {
-        handled = SYSReadValFromAddr(&value, NULL, 8, far);
+        handled = SYSReadValFromAddr(&value, NULL, 8, far + delta);
         if (handled)
         {
             set_fpn_as_double(opcode & 31, value);
@@ -1726,7 +1732,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
 
         ptr += offset;
 
-        handled = SYSReadValFromAddr(&value, NULL, 8, ptr);
+        handled = SYSReadValFromAddr(&value, NULL, 8, ptr + delta);
         if (handled)
         {
             set_fpn_as_double(opcode & 31, value);
@@ -1739,7 +1745,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         int16_t offset = ((int16_t)(opcode >> 5)) >> 7;
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
 
-        handled = SYSReadValFromAddr(&value, NULL, 8, ptr);
+        handled = SYSReadValFromAddr(&value, NULL, 8, ptr + delta);
         if (handled)
         {
             set_fpn_as_double(opcode & 31, value);
@@ -1763,7 +1769,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         if (size == 4)
         {
             uint64_t tmp;
-            handled = SYSReadValFromAddr(&tmp, NULL, 8, ptr);
+            handled = SYSReadValFromAddr(&tmp, NULL, 8, ptr + delta);
             if (handled) {
                 SYSPutValueToReg(tmp >> 32, opcode & 31, ctx);
                 SYSPutValueToReg(tmp & 0xffffffffULL, (opcode >> 10) & 31, ctx);
@@ -1772,7 +1778,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         else
         {
             uint64_t tmp1, tmp2;
-            handled = SYSReadValFromAddr(&tmp1, &tmp2, 16, ptr);
+            handled = SYSReadValFromAddr(&tmp1, &tmp2, 16, ptr + delta);
 
             if (handled) {
                 SYSPutValueToReg(tmp1, opcode & 31, ctx);
@@ -1804,7 +1810,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         if (size == 4)
         {
             uint64_t tmp;
-            handled = SYSReadValFromAddr(&tmp, NULL, 8, far);
+            handled = SYSReadValFromAddr(&tmp, NULL, 8, far + delta);
             if (handled) {
                 SYSPutValueToReg(tmp >> 32, opcode & 31, ctx);
                 SYSPutValueToReg(tmp & 0xffffffffULL, (opcode >> 10) & 31, ctx);
@@ -1813,7 +1819,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         else
         {
             uint64_t tmp1, tmp2;
-            handled = SYSReadValFromAddr(&tmp1, &tmp2, 16, far);
+            handled = SYSReadValFromAddr(&tmp1, &tmp2, 16, far + delta);
 
             if (handled) {
                 SYSPutValueToReg(tmp1, opcode & 31, ctx);
@@ -1834,7 +1840,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         ptr += offset;
 
         uint64_t tmp;
-        handled = SYSReadValFromAddr(&tmp, NULL, 2 * size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, 2 * size, ptr + delta);
 
         if (handled) {
             uint64_t tmp1, tmp2;
@@ -1862,7 +1868,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         uint64_t ptr = SYSGetValueFromReg((opcode >> 5) & 31, ctx);
 
         uint64_t tmp;
-        handled = SYSReadValFromAddr(&tmp, NULL, 2 * size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, 2 * size, ptr + delta);
 
         if (handled) {
             uint64_t tmp1, tmp2;
@@ -1893,7 +1899,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         ptr += offset;
 
         uint64_t tmp;
-        handled = SYSReadValFromAddr(&tmp, NULL, 2 * size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, 2 * size, ptr + delta);
 
         if (handled) {
             uint64_t tmp1, tmp2;
@@ -1925,7 +1931,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         if (opcode & 0x80000000)
             sext = 1;
         
-        handled = SYSReadValFromAddr(&tmp, NULL, size, far);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, far + delta);
         if (handled & sext) {
             if (tmp & 0x80000000)
                 tmp |= 0xffffffff00000000ULL;
@@ -1974,7 +1980,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         
         uint64_t tmp = 0;
 
-        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr + delta);
         if (handled) {
             SYSPutValueToReg(tmp, opcode & 31, ctx);
         }
@@ -1983,7 +1989,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
     else if ((opcode & 0x3fff7c00) == 0x085f7c00)
     {
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, far);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, far + delta);
         if (handled) {
             SYSPutValueToReg(tmp, opcode & 31, ctx);
         }
@@ -1998,7 +2004,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         ptr += offset;
 
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr + delta);
         if (handled) {
             SYSPutValueToReg(tmp, opcode & 31, ctx);
         }
@@ -2010,7 +2016,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         ptr += ((int16_t)(opcode >> 5)) >> 7;
 
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr + delta);
         if (handled) {
             SYSPutValueToReg(tmp, opcode & 31, ctx);
         }
@@ -2030,7 +2036,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         }
         
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, far);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, far + delta);
         
         if (handled) {
             SYSPutValueToReg(tmp, opcode & 31, ctx);
@@ -2083,7 +2089,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
 
         uint64_t tmp = 0;
 
-        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr + delta);
         if (handled) {
             int sext = 0;
             switch (size)
@@ -2119,7 +2125,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         ptr += ((opcode >> 10) & 0xfff) * size;
 
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr + delta);
         if (handled) {
             int sext = 0;
             switch (size)
@@ -2155,7 +2161,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         ptr += ((int16_t)(opcode >> 5)) >> 7;
 
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, ptr + delta);
         if (handled) {
             int sext = 0;
             switch (size)
@@ -2197,7 +2203,7 @@ int SYSPageFaultReadHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint64
         else far = ptr;
         
         uint64_t tmp = 0;
-        handled = SYSReadValFromAddr(&tmp, NULL, size, far);
+        handled = SYSReadValFromAddr(&tmp, NULL, size, far + delta);
         if (handled) {
             int sext = 0;
             switch (size)
@@ -2253,15 +2259,31 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
     cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
-    if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(mmu040_active) && cpu_id == 0)
+    bool mmu_abort = false;
+    int64_t bus_delta = 0;      /* PPC: physical minus effective address of a translated bus access */
+
+    if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(mmu040_active) && cpu_id == emu68_m68k_core)
     {
+        mmu_abort = true;
         handled = mmu040_data_abort(ctx, elr, esr, far);
+    }
+    else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(ppc_shadow_active) &&
+             cpu_id == emu68_ppc_core && ppc_data_abort(ctx, elr, esr, far, &bus_delta))
+    {
+        /* Shadow entry of the PPC was made, DSI, or the instruction is restarted from the main loop */
+        handled = 1;
+    }
+    else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(ppc_restart_interval) &&
+             cpu_id == emu68_ppc_core && ppc_restart_test(ctx, elr))
+    {
+        /* Test of the PPC recovery: the instruction is restarted from the main loop */
+        handled = 1;
     }
     else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
     {
         int writeFault = (esr & (1 << 6)) != 0;
 
-        handled = writeFault ? SYSPageFaultWriteHandler(vector, ctx, elr, spsr, esr, far) : SYSPageFaultReadHandler(vector, ctx, elr, spsr, esr, far);
+        handled = writeFault ? SYSPageFaultWriteHandler(vector, ctx, elr, spsr, esr, far, bus_delta) : SYSPageFaultReadHandler(vector, ctx, elr, spsr, esr, far, bus_delta);
     }
     else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x80000000)
     {
@@ -2274,7 +2296,7 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     {
         handled = 1;
 
-        if ((esr & 0xffff) >= MMU040_SVC_RESTART && cpu_id == 0)
+        if ((esr & 0xffff) >= MMU040_SVC_RESTART && cpu_id == emu68_m68k_core)
         {
             handled = mmu040_restart_from_svc(ctx, elr, esr & 0xffff);
         }
@@ -2431,6 +2453,9 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
             kprintf("[JIT:SYS]  X%02d=%p   X%02d=%p\n", 2*i, SYSGetValueFromReg(2*i, ctx), 
                                                         2*i+1, SYSGetValueFromReg(2*i+1, ctx));
         }
+
+        if (mmu040_active)
+            mmu040_log_crash(cpu_id, mmu_abort, elr, esr, far);
         
         while(1) { __asm__ volatile("wfe"); };
     }
@@ -2448,8 +2473,8 @@ void IRQHandler(uint32_t , uint64_t *)
     /* Cortex-A76 (MT=1) encodes core ID in Aff1 (bits 15:8); older cores use Aff0. */
     cpu_id = (cpu_id & (1ULL << 24)) ? ((cpu_id >> 8) & 3) : (cpu_id & 3);
 
-    /* Core 3 received IRQ */
-    if (cpu_id == 3) {
+    /* Core of the PPC received IRQ */
+    if (cpu_id == emu68_ppc_core) {
         uint64_t tmp;
         uint32_t id = 0;
 
@@ -2493,10 +2518,10 @@ void IRQHandler(uint32_t , uint64_t *)
             gic_write_eoir(id);
         }
 
-        kprintf("[JIT:SYS] Unexpected IRQ %d on CPU3, timer control %d\n", id & 0x3ff, (uint32_t)tmp);
+        kprintf("[JIT:SYS] Unexpected IRQ %d on CPU%d (PPC), timer control %d\n", id & 0x3ff, (uint32_t)cpu_id, (uint32_t)tmp);
         return;
     }
-    else if (cpu_id == 0)
+    else if (cpu_id == emu68_m68k_core)
     {
         uint32_t id = 0;
         void M68kReportInterrupt(int);
