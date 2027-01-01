@@ -1259,9 +1259,9 @@ int SYSPageFaultWriteHandler(uint32_t vector, uint64_t *ctx, uint64_t elr, uint6
     D(kprintf("[JIT:SYS] Fage fault: opcode %08x, %s %p size %d\n", opcode, "write to", far, size));
 
     /**** MISC ****/
-    if ((opcode & 0xffffffe0) == 0xd50b7e20)
+    if ((opcode & 0xfff80000) == 0xd5080000)
     {
-        /* Cache flushes on PiStorm-mapped region, ignore */
+        /* Cache maintenance by address (DC CIVAC from dcbf, DC CVAC from dcbst...) on PiStorm-mapped region, ignore */
         handled = 1;
     }
     /**** Floating point stores ****/

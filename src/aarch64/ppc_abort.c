@@ -427,7 +427,11 @@ static int deliver_dsi(uint64_t *frame, uint64_t elr, uint32_t ea, uint32_t dsis
     MSR: identity for MSR[DR] = 0, otherwise the 750 translation. A page which is memory in the main
     map gets a shadow entry and the access is repeated; pages with C = 0 are entered read only, the
     first store comes here again and sets C. A translation fault becomes a DSI. Accesses to the Amiga
-    bus, writes to read-only memory and cache maintenance are left to the usual handlers.
+    bus and writes to read-only memory are left to the usual handlers.
+
+    Cache maintenance (dcbf, dcbst, dcbi emit DC CIVAC/CVAC) faults on pages not in the shadow yet.
+    The 750 translates these like loads: a page that is not there or not readable gives a DSI,
+    otherwise the instruction is skipped (the caches of the host are coherent, nothing is entered).
 
     Chaos mode: every n-th fill restarts the instruction through its record instead, every 256 * n
     fills all entries are dropped.
@@ -445,14 +449,31 @@ int ppc_data_abort(uint64_t *frame, uint64_t elr, uint64_t esr, uint64_t far, in
     if (half != 0 && half != 1 && half != 0xffffffff)
         return 0;
 
-    /* Cache maintenance by address */
-    if (esr & (1 << 8))
-        return 0;
-
     if (shadow_map_changed(&ppc_shadow))
         ppc_shadow_drops++;
 
     const uint32_t ea = (uint32_t)far;
+
+    /* Cache maintenance by address. WnR is always set for it, dcbi is checked as a load too */
+    if (esr & (1 << 8))
+    {
+        if (ppc_shadow.current != SHADOW_REAL)
+        {
+            uintptr_t state;
+            __asm__ volatile(".arch_extension simd\n\tumov %0, v21.d[1]":"=r"(state));
+
+            struct ppc750_result r;
+
+            ppc750_translate((const struct ppc_mmu_regs *)(state + ppc_state_offsets.mmu), STATE32(state, msr),
+                             PPC750_LOAD, ea, &r, 0, 0);
+
+            if (r.fault != PPC750_OK)
+                return deliver_dsi(frame, elr, ea, ppc750_dsisr(r.fault, PPC750_LOAD));
+        }
+
+        __asm__ volatile("msr ELR_EL1, %0"::"r"(elr + 4));
+        return 1;
+    }
     const bool write = (esr & (1 << 6)) != 0;
     const int space = ppc_shadow.current;
     uint32_t pa = ea;
