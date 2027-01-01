@@ -131,6 +131,7 @@ static bool isReadableSPR(uint32_t spr)
         case 916 ... 921:   /* Emu68 JIT status and control */
         case 936 ... 943:   /* Performance monitor, user access - not implemented */
         case 944:           /* BASE */
+        case 945 ... 946:   /* KSCRATCH0, KSCRATCH1 */
         case 952 ... 959:   /* Performance monitor - not implemented */
         case 1008:          /* HID0 - not implemented */
         case 1009:          /* HID1 - not implemented */
@@ -583,6 +584,10 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 944:   /* BASE */
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, BASEREG)));
                 break;
+            case 945:   /* KSCRATCH0 */
+            case 946:   /* KSCRATCH1 */
+                tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, KSCRATCH) + 4 * (spr - 945)));
+                break;
             default:    /* Read only or not implemented, ignore */
                 break;
         }
@@ -709,6 +714,10 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                 break;
             case 944:   /* BASE */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, BASEREG)));
+                break;
+            case 945:   /* KSCRATCH0 */
+            case 946:   /* KSCRATCH1 */
+                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, KSCRATCH) + 4 * (spr - 945)));
                 break;
             default:    /* Not implemented, reads as zero */
                 tc->emit(mov_immed_u16(reg_rd, 0, 0));

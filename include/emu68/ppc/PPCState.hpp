@@ -93,6 +93,13 @@ struct PPCState
         switches the space.
     */
     uint32_t MMU_REGS;
+
+    /*
+        KSCRATCH0/KSCRATCH1 (SPR 945/946): two supervisor registers free for the PowerPC kernel,
+        like BASE. powerpc.library stages SRR0 and SRR1 in them across exception entry and exit,
+        so that SPRG0 and SPRG1 are left to guests that expect them (iFUSION). Cleared on reset.
+    */
+    uint32_t KSCRATCH[2];
 };
 
 #define MSR_LE      0x000001
