@@ -1181,6 +1181,16 @@ int dcbst(PPCTranslatorContext *tc, uint32_t opcode)
         tc->emit(add_reg(base, reg_ra, reg_rb, LSL, 0));
     }
 
+    /*
+        With translation on the page is checked first, as a 750 translates dcbst, dcbf and dcbi like a
+        load: a byte load through the shadow fills the page, raises the DSI or reaches the bus. The DC
+        alone did not fault on a missing page in QEMU, so it is not relied on.
+    */
+    if (ppc_mmu_enabled) {
+        GPR tmp = GPR::allocate();
+        tc->emit(ldrb_offset(base, tmp, 0));
+    }
+
     tc->emit({
         dsb_sy(),
         dc_cvac(base),
@@ -1261,6 +1271,16 @@ int dcbf(PPCTranslatorContext *tc, uint32_t opcode)
         GPR reg_ra = tc->mapGPRForRead(ra);
         base = GPR::allocate();
         tc->emit(add_reg(base, reg_ra, reg_rb, LSL, 0));
+    }
+
+    /*
+        With translation on the page is checked first, as a 750 translates dcbst, dcbf and dcbi like a
+        load: a byte load through the shadow fills the page, raises the DSI or reaches the bus. The DC
+        alone did not fault on a missing page in QEMU, so it is not relied on.
+    */
+    if (ppc_mmu_enabled) {
+        GPR tmp = GPR::allocate();
+        tc->emit(ldrb_offset(base, tmp, 0));
     }
 
     tc->emit({
@@ -1363,6 +1383,16 @@ int dcbi(PPCTranslatorContext *tc, uint32_t opcode)
         from a real dcbi only in that modified data in the block itself reaches
         memory instead of being discarded.
     */
+    /*
+        With translation on the page is checked first, as a 750 translates dcbst, dcbf and dcbi like a
+        load: a byte load through the shadow fills the page, raises the DSI or reaches the bus. The DC
+        alone did not fault on a missing page in QEMU, so it is not relied on.
+    */
+    if (ppc_mmu_enabled) {
+        GPR tmp = GPR::allocate();
+        tc->emit(ldrb_offset(base, tmp, 0));
+    }
+
     tc->emit({
         dc_civac(base)
     });

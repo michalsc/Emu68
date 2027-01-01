@@ -2123,8 +2123,8 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     unit->ptu_PPCInsnCnt = insn_count;
     unit->ptu_HostInsnCnt = arm_insn_count;
     
-    /* Bit 0 of the address in the key: translated code (MSR[IR] = 1) */
-    unit->ptu_PPCAddress = (uint32_t)(uintptr_t)orig_ppccodeptr | code_fetch.keyBit();
+    /* Bits 0 and 1 of the address in the key: translated code (MSR[IR] = 1), made for user mode */
+    unit->ptu_PPCAddress = (uint32_t)(uintptr_t)orig_ppccodeptr | code_fetch.keyBits();
     unit->ptu_PPCLow = (uint32_t)(uintptr_t)ppc_low;
     unit->ptu_PPCHigh = (uint32_t)(uintptr_t)ppc_high;
     unit->ptu_Fingerprint = code_fetch.fingerprint((uint32_t)(uintptr_t)orig_ppccodeptr);
@@ -2206,16 +2206,17 @@ PPCTranslationUnit *ppcVerifyUnit(PPCTranslationUnit *unit)
     if (unit)
     {
         uint32_t crc = 0;
-        const uint32_t entry = unit->ptu_PPCAddress & ~1U;
+        const uint32_t entry = unit->ptu_PPCAddress & ~3U;
         const bool translated = unit->ptu_PPCAddress & 1;
+        const bool user = unit->ptu_PPCAddress & 2;
 
         /*
             Read the code as when the unit was made. Translated code that is not there any more
             (tlbie, segment register, IBAT) fails here, the unit is removed and the main loop
             raises an ISI when it looks for a new one.
         */
-        const bool readable = code_fetch.begin(GET_HOST_CTX(), entry, translated) == 0 &&
-                              code_fetch.keyBit() == (translated ? 1U : 0U);
+        const bool readable = code_fetch.begin(GET_HOST_CTX(), entry, translated, user) == 0 &&
+                              code_fetch.keyBits() == (unit->ptu_PPCAddress & 3);
 
         /* Quick path - ROM is always valid as long as we don't use any fancy remapping, at least on Amiga */
         if (readable && !translated && unit->ptu_PPCAddress >= 0xfff00000 && unit->ptu_PPCAddress < 0xffff0000) {

@@ -52,7 +52,7 @@ uint32_t CodeFetch::physical(uint32_t ea) const
     return mode == Mode::Translated ? page_pa | (ea & ~PAGE_MASK) : ea;
 }
 
-uint32_t CodeFetch::begin(const PPCState *ctx, uint32_t entry, bool ir)
+uint32_t CodeFetch::begin(const PPCState *ctx, uint32_t entry, bool ir, bool user_mode)
 {
     if (!ppc_shadow_active) {
         mode = Mode::Direct;
@@ -65,8 +65,9 @@ uint32_t CodeFetch::begin(const PPCState *ctx, uint32_t entry, bool ir)
     }
 
     struct ppc750_result r;
+    const uint32_t msr = (ctx->MSR & ~PPC750_MSR_PR) | (user_mode ? PPC750_MSR_PR : 0);
 
-    ppc750_translate(reinterpret_cast<const struct ppc_mmu_regs *>(&ctx->SDR1), ctx->MSR, PPC750_FETCH,
+    ppc750_translate(reinterpret_cast<const struct ppc_mmu_regs *>(&ctx->SDR1), msr, PPC750_FETCH,
                      entry, &r, nullptr, nullptr);
 
     if (r.fault != PPC750_OK)
@@ -77,6 +78,7 @@ uint32_t CodeFetch::begin(const PPCState *ctx, uint32_t entry, bool ir)
         return PPC750_NOT_FOUND;
 
     mode = Mode::Translated;
+    user = user_mode;
     page_ea = entry & PAGE_MASK;
     page_pa = r.pa & PAGE_MASK;
 

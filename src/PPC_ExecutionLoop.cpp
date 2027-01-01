@@ -234,12 +234,15 @@ static __used__ void PrintContext(struct PPCState *ppc)
 }
 
 /*
-    Address part of the unit key: PC, with bit 0 set for translated code (MSR[IR] = 1). Before the
-    guest has turned translation on bit 0 is always clear, nothing differs from before.
+    Address part of the unit key: PC, with bit 0 set for translated code (MSR[IR] = 1) and bit 1 for
+    translated code in user mode (MSR[PR] = 1): protection exists with translation only. Before the
+    guest has turned translation on both bits are always clear, nothing differs from before.
 */
 static inline uint32_t CodeKey(const struct PPCState *ctx, uint32_t pc)
 {
-    return pc | ((ctx->MSR >> 5) & ppc_mmu_enabled);
+    const uint32_t ir = (ctx->MSR >> 5) & ppc_mmu_enabled;
+
+    return pc | ir | ((ir & (ctx->MSR >> 14)) << 1);
 }
 
 static inline uint32_t * FindUnitQuick(uint32_t key_pc)
@@ -484,7 +487,7 @@ void PPCMainLoop()
                     code_fetch as prepared here.
                 */
                 struct PPCState *state = getCTX();
-                const uint32_t cause = code_fetch.begin(state, copyPC, key_pc & 1);
+                const uint32_t cause = code_fetch.begin(state, copyPC, key_pc & 1, key_pc & 2);
 
                 if (unlikely(cause)) {
                     __asm__ volatile("clrex" ::: "memory");

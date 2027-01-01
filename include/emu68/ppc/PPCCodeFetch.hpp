@@ -28,17 +28,19 @@ struct PPCState;
       the page table (R is set as a fetch by the 750 would). Only code in that page can be read, a
       unit never spans pages then; a single translation and CRC range per unit.
 
-    The instruction translation is a part of the unit key (bit 0 of the address, see keyBit()).
+    The instruction translation and, with it, the privilege level are a part of the unit key (bits 0
+    and 1 of the address, see keyBits()).
 */
 class CodeFetch
 {
 public:
     /*
-        Prepare reading a unit starting at entry, with ir = MSR[IR] of the guest. Returns 0 or the
-        cause of an ISI as in SRR1: 0x40000000 not found, 0x10000000 no-execute (N, G or direct-store
-        segment), 0x08000000 protection.
+        Prepare reading a unit starting at entry, with ir = MSR[IR] and user = MSR[PR] of the guest;
+        the fetch is checked with the keys and BAT valid bits of that mode. Returns 0 or the cause of
+        an ISI as in SRR1: 0x40000000 not found, 0x10000000 no-execute (N, G or direct-store segment),
+        0x08000000 protection.
     */
-    uint32_t begin(const PPCState *ctx, uint32_t entry, bool ir);
+    uint32_t begin(const PPCState *ctx, uint32_t entry, bool ir, bool user);
 
     /* One instruction. false if ea is not readable for this unit (other page when translated, no memory) */
     bool read(uint32_t ea, uint32_t &insn) const;
@@ -52,13 +54,17 @@ public:
     /* CRC32 of [low, high), both within what contains() allows */
     uint32_t crc(uint32_t low, uint32_t high) const;
 
-    /* Bit 0 of the unit key: 1 for translated code */
-    uint32_t keyBit() const { return mode == Mode::Translated ? 1 : 0; }
+    /*
+        Bits 0 and 1 of the unit key: 1 for translated code, plus 2 if it was made for user mode. A unit
+        made for supervisor mode is never run in user mode, whatever the page allows.
+    */
+    uint32_t keyBits() const { return mode == Mode::Translated ? (user ? 3 : 1) : 0; }
 
 private:
     enum class Mode { Direct, Physical, Translated };
 
     Mode        mode = Mode::Direct;
+    bool        user = false;       /* Translated: made for MSR[PR] = 1 */
     uint32_t    page_ea = 0;        /* Translated: effective address of the entry page */
     uint32_t    page_pa = 0;        /* Translated: its physical address */
 

@@ -181,8 +181,8 @@ void PPCTranslatorContext::emitChainJump(uint32_t *target)
 
     slot->cs_HostEntry = 0;
     slot->cs_Epoch = CHAIN_EPOCH_NONE;
-    /* Bit 0: translated code, as in the unit key. The main loop links only units of the same kind */
-    slot->cs_PPCAddress = (uint32_t)(uintptr_t)target | code_fetch.keyBit();
+    /* Bits 0 and 1: translated code, user mode, as in the unit key. The main loop links only units of the same kind */
+    slot->cs_PPCAddress = (uint32_t)(uintptr_t)target | code_fetch.keyBits();
 
     freeARMRegister(epoch);
     freeARMRegister(interrupts);
@@ -212,8 +212,9 @@ void PPCTranslatorContext::emitIndirectJump()
     uint8_t key = allocARMRegister();
     uint8_t target = allocARMRegister();
 
-    /* Translated code: bit 0 of the address in the key is set, as in the unit key. One instruction more */
-    const bool translated = code_fetch.keyBit() != 0;
+    /* Translated code: bits 0 and 1 of the address in the key, as in the unit key. One instruction more */
+    const uint32_t key_bits = code_fetch.keyBits();
+    const bool translated = key_bits != 0;
 
     emit({
         /* Pending interrupts and epoch, the upper half of the latter is a part of the key */
@@ -231,8 +232,9 @@ void PPCTranslatorContext::emitIndirectJump()
         bfi64(key, REG_PC, 0, 32),
     });
 
+    /* 1 or 3: a run of one or two ones */
     if (translated)
-        emit(orr64_immed(key, key, 1, 0, 1));
+        emit(orr64_immed(key, key, key_bits == 3 ? 2 : 1, 0, 1));
 
     emit({
         cmp64_reg(tmp, key, LSL, 0),
