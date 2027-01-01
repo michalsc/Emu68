@@ -29,6 +29,7 @@
 #include "mmu.h"
 #include <emu68/aarch64/cores.h>
 #include <emu68/ppc/ppc_record.h>
+#include <emu68/ppc/ppc_mmu750.h>
 #include "devicetree.h"
 #include "globals.h"
 
@@ -44,6 +45,13 @@ extern "C" {
 uint64_t ppc_guard_frame[2];
 int ppc_unit_call(void);
 void ppc_unit_landing(void);
+/* The MMU registers are passed to the 750 translation as struct ppc_mmu_regs */
+#define MMU_REG_AT(field) (__builtin_offsetof(Emu68::PPC::PPCState, field) - __builtin_offsetof(Emu68::PPC::PPCState, SDR1))
+static_assert(MMU_REG_AT(SR) == __builtin_offsetof(ppc_mmu_regs, SR), "PPCState.SR");
+static_assert(MMU_REG_AT(IBAT) == __builtin_offsetof(ppc_mmu_regs, IBAT), "PPCState.IBAT");
+static_assert(MMU_REG_AT(DBAT) == __builtin_offsetof(ppc_mmu_regs, DBAT), "PPCState.DBAT");
+#undef MMU_REG_AT
+
 /* extern: a const at namespace scope has internal linkage otherwise, also inside extern "C" { } */
 extern const uint32_t ppc_state_fpr_offset;
 const uint32_t ppc_state_fpr_offset = __builtin_offsetof(Emu68::PPC::PPCState, FPR);
@@ -52,6 +60,13 @@ extern uintptr_t ppc_jit_size;
 extern uint32_t ppc_restart_interval;
 extern volatile uint32_t ppc_restarts;
 extern volatile uint32_t ppc_restarts_without_record;
+extern uint32_t ppc_chaos_interval;
+extern volatile uint32_t ppc_shadow_active;
+extern volatile uint32_t ppc_shadow_fills;
+extern volatile uint32_t ppc_shadow_drops;
+void ppc_shadow_start(void);
+void ppc_shadow_stop(void);
+void ppc_shadow_check(void);
 }
 
 __asm__(
@@ -274,6 +289,10 @@ void PPCMainLoop()
     {   
         ctx = GET_HOST_CTX();
 
+        /* Chaos mode: the main map may have been changed by the m68k side, shadow entries drop then */
+        if (unlikely(ppc_shadow_active))
+            ppc_shadow_check();
+
 #ifndef PISTORM_ANY_MODEL
         if (unlikely(PC == 0)) {
             saveContext(ctx);
@@ -418,7 +437,8 @@ void PPCMainLoop()
             /* Report the test of the recovery now and then: 1st, 2nd, 4th... restart */
             if (n != 0 && (n & (n - 1)) == 0) {
                 saveContext(ctx);
-                kprintf("[PPC] Restart #%d at %08x, %d without record\n", n, ctx->PC, ppc_restarts_without_record);
+                kprintf("[PPC] Restart #%d at %08x, %d without record, %d shadow fills, %d drops\n",
+                    n, ctx->PC, ppc_restarts_without_record, ppc_shadow_fills, ppc_shadow_drops);
                 loadContext(ctx);
             }
         }
@@ -469,6 +489,27 @@ extern "C" void InitPPC()
         turned into a restart of the faulting instruction from the main loop, through its record.
         The instruction faults again and is handled as usual then. Default n is 16.
     */
+    /* Debug: self test of the PowerPC 750 address translation, see emu68/ppc/ppc_mmu750.h */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-selftest")) {
+        ppc750_selftest();
+    }
+
+    /*
+        Debug: chaos mode. Shadow tables on the PPC core with identity translation: every page is
+        filled on first touch, every n-th fill restarts the instruction through its record instead,
+        every 256 * n fills all entries are dropped. Default n is 16.
+    */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-chaos")) {
+        uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-chaos", 16, FALSE);
+
+        /* With 1 every fill would be restarted, forever */
+        if (n < 2) n = 2;
+
+        ppc_records_enabled = 1;
+        ppc_chaos_interval = n;
+        kprintf("[PPC] Chaos mode: every %d. shadow fill restarts the instruction\n", n);
+    }
+
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-restart")) {
         uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-restart", 16, FALSE);
 
@@ -690,7 +731,12 @@ extern "C" void StartupPPC()
         /* Enable external interrupts on ARM - it doesn't mean PPC will get them */
         __asm__ volatile("msr daifclr, #7");
 
+        /* Chaos mode: shadow tables with identity translation, see src/aarch64/ppc_abort.c */
+        ppc_shadow_start();
+
         Emu68::PPC::PPCMainLoop();
+
+        ppc_shadow_stop();
 
         /* Mask ARM IRQs and stop the decrementer while parked for Amiga warm reset */
         __asm__ volatile("msr daifset, #7");

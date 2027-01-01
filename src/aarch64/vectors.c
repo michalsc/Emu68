@@ -24,6 +24,8 @@
 /* aarch64/ppc_abort.c */
 extern uint32_t ppc_restart_interval;
 int ppc_restart_test(uint64_t *frame, uint64_t elr);
+extern volatile uint32_t ppc_shadow_active;
+int ppc_data_abort(uint64_t *frame, uint64_t elr, uint64_t esr, uint64_t far);
 
 #define FULL_CONTEXT 0
 
@@ -2264,6 +2266,12 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     {
         mmu_abort = true;
         handled = mmu040_data_abort(ctx, elr, esr, far);
+    }
+    else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(ppc_shadow_active) &&
+             cpu_id == emu68_ppc_core && ppc_data_abort(ctx, elr, esr, far))
+    {
+        /* Shadow entry of the PPC was made, or the instruction is restarted from the main loop */
+        handled = 1;
     }
     else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(ppc_restart_interval) &&
              cpu_id == emu68_ppc_core && ppc_restart_test(ctx, elr))
