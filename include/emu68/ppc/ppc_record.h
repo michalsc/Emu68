@@ -83,13 +83,13 @@ static inline const uint32_t *ppc_record_regs(const struct ppc_record *r)
     return (const uint32_t *)&r->insn[r->count];
 }
 
-/* Record of the unit holding host_pc, NULL if there is none */
-static inline const struct ppc_record *ppc_record_find(uint64_t host_pc)
+/* Record of the unit holding host_pc, NULL if there is none before end (the end of the JIT area) */
+static inline const struct ppc_record *ppc_record_find(uint64_t host_pc, uint64_t end)
 {
     /* The code is executed through an alias, see PPC_GetTranslationUnit() */
     const uint32_t *p = (const uint32_t *)((host_pc & ~0x0000001000000000ULL) & ~3ULL);
 
-    for (uint32_t i = 0; i < PPC_RECORD_SCAN_WORDS; i++, p++)
+    for (uint32_t i = 0; i < PPC_RECORD_SCAN_WORDS && (uint64_t)(uintptr_t)(p + 2) <= end; i++, p++)
     {
         if (p[0] == PPC_RECORD_MAGIC0 && p[1] == PPC_RECORD_MAGIC1)
             return (const struct ppc_record *)p;

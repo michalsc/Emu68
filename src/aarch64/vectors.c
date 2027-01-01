@@ -21,6 +21,10 @@
 #include <emu68/m68k/mmu040.h>
 #include <emu68/aarch64/cores.h>
 
+/* aarch64/ppc_abort.c */
+extern uint32_t ppc_restart_interval;
+int ppc_restart_test(uint64_t *frame, uint64_t elr);
+
 #define FULL_CONTEXT 0
 
 static const int REGMAP[32] = {
@@ -2260,6 +2264,12 @@ void SYSHandler(uint32_t vector, uint64_t *ctx)
     {
         mmu_abort = true;
         handled = mmu040_data_abort(ctx, elr, esr, far);
+    }
+    else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000 && unlikely(ppc_restart_interval) &&
+             cpu_id == emu68_ppc_core && ppc_restart_test(ctx, elr))
+    {
+        /* Test of the PPC recovery: the instruction is restarted from the main loop */
+        handled = 1;
     }
     else if ((vector & 0x1ff) == 0x00 && (esr & 0xf8000000) == 0x90000000)
     {

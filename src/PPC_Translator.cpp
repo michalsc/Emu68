@@ -1981,7 +1981,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
     record_words = local_translator.recordsFinish();
 
     if (debug && record_words) {
-        const ppc_record *rec = ppc_record_find((uintptr_t)local_translator.tc_CodeStart);
+        const ppc_record *rec = ppc_record_find((uintptr_t)local_translator.tc_CodeStart, (uintptr_t)local_translator.tc_CodePtr);
         kprintf("[PPC] Recovery records: %d instructions, %d registers, %d words\n", rec->count, rec->nregs, record_words);
 
         for (uint32_t i = 0; i < rec->count; i++) {

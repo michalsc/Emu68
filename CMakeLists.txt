@@ -242,6 +242,7 @@ set_source_files_properties(
     src/M68k_MMULog.c
     src/aarch64/mmu_shadow.c
     src/aarch64/mmu_abort.c
+    src/aarch64/ppc_abort.c
     PROPERTIES COMPILE_FLAGS "${M68K_FIXED_REGS} -mgeneral-regs-only -D_REGLOCK_H")
 
 # TODO: PPC need a check which regs need really to be saved here...
@@ -442,6 +443,7 @@ list(APPEND ARCH_FILES
     src/aarch64/mmu.c
     src/aarch64/mmu_shadow.c
     src/aarch64/mmu_abort.c
+    src/aarch64/ppc_abort.c
     src/aarch64/RegisterAllocator64.c
     src/aarch64/vectors.c
     src/aarch64/intc.c

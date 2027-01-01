@@ -30,8 +30,53 @@
 #include <emu68/aarch64/cores.h>
 #include <emu68/ppc/ppc_record.h>
 #include "devicetree.h"
+#include "globals.h"
 
 #define jit_tlsf DO_NOT_USE_jit_tlsf
+
+/*
+    Call of a translation unit, entry point in x12. Stack pointer and return address of the caller
+    are kept, so that the data abort handler can leave the unit from anywhere through
+    ppc_unit_landing (see src/aarch64/ppc_abort.c). Returns 0 when the unit has returned, 1 when it
+    was left through the landing; the PPC state is in its registers then and PC is set.
+*/
+extern "C" {
+uint64_t ppc_guard_frame[2];
+int ppc_unit_call(void);
+void ppc_unit_landing(void);
+/* extern: a const at namespace scope has internal linkage otherwise, also inside extern "C" { } */
+extern const uint32_t ppc_state_fpr_offset;
+const uint32_t ppc_state_fpr_offset = __builtin_offsetof(Emu68::PPC::PPCState, FPR);
+extern uintptr_t ppc_jit_base;
+extern uintptr_t ppc_jit_size;
+extern uint32_t ppc_restart_interval;
+extern volatile uint32_t ppc_restarts;
+extern volatile uint32_t ppc_restarts_without_record;
+}
+
+__asm__(
+"       .globl  ppc_unit_call                   \n"
+"       .type   ppc_unit_call,%function         \n"
+"ppc_unit_call:                                 \n"
+"       adrp    x9, ppc_guard_frame             \n"
+"       add     x9, x9, :lo12:ppc_guard_frame   \n"
+"       mov     x10, sp                         \n"
+"       stp     x10, x30, [x9]                  \n"
+"       blr     x12                             \n"
+"       adrp    x9, ppc_guard_frame             \n"
+"       ldr     x30, [x9, :lo12:ppc_guard_frame + 8] \n"
+"       mov     w0, #0                          \n"
+"       ret                                     \n"
+"       .globl  ppc_unit_landing                \n"
+"       .type   ppc_unit_landing,%function      \n"
+"ppc_unit_landing:                              \n"
+"       adrp    x9, ppc_guard_frame             \n"
+"       add     x9, x9, :lo12:ppc_guard_frame   \n"
+"       ldp     x10, x30, [x9]                  \n"
+"       mov     sp, x10                         \n"
+"       mov     w0, #1                          \n"
+"       ret                                     \n"
+);
 
 namespace Emu68::PPC {
 
@@ -363,7 +408,20 @@ void PPCMainLoop()
 
         /* Load entry point into x12 and call the code */
         ARMCode = (void (*)())code;
-        ARMCode();
+        const int aborted = ppc_unit_call();
+
+        /* Left through the landing, PC points to the instruction to be executed again */
+        if (unlikely(aborted))
+        {
+            const uint32_t n = ppc_restarts;
+
+            /* Report the test of the recovery now and then: 1st, 2nd, 4th... restart */
+            if (n != 0 && (n & (n - 1)) == 0) {
+                saveContext(ctx);
+                kprintf("[PPC] Restart #%d at %08x, %d without record\n", n, ctx->PC, ppc_restarts_without_record);
+                loadContext(ctx);
+            }
+        }
 
 #if EMU68_PPC_CHAINING
         /*
@@ -371,7 +429,7 @@ void PPCMainLoop()
             code is executed from a read only mapping, clear the executable region bit.
         */
         slot = nullptr;
-        if ((uintptr_t)ARMCode != (uintptr_t)code)
+        if (!aborted && (uintptr_t)ARMCode != (uintptr_t)code)
         {
             slot = (ChainSlot *)((uintptr_t)ARMCode & ~0x0000001000000000ULL);
             slot_epoch = GET_HOST_CTX()->JIT_EPOCH;
@@ -397,10 +455,29 @@ extern "C" void InitPPC()
 
     kprintf("[PPC] InitPPC() on CPU%d\n", emu68_ppc_core);
 
+    ppc_jit_base = (uintptr_t)globals.ppc_jit_virt_base;
+    ppc_jit_size = (uintptr_t)dt_get_property_value_u32(dt_find_node("/emu68"), "ppc-jit-size", 0, FALSE) << 20;
+
     /* Debug: recovery records in all units, see emu68/ppc/ppc_record.h */
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-records")) {
         ppc_records_enabled = 1;
         kprintf("[PPC] Recovery records enabled\n");
+    }
+
+    /*
+        Debug: test of the recovery. Every n-th data abort of the PPC (accesses to the Amiga bus) is
+        turned into a restart of the faulting instruction from the main loop, through its record.
+        The instruction faults again and is handled as usual then. Default n is 16.
+    */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-restart")) {
+        uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-restart", 16, FALSE);
+
+        /* With 1 every fault would be restarted, forever */
+        if (n < 2) n = 2;
+
+        ppc_records_enabled = 1;
+        ppc_restart_interval = n;
+        kprintf("[PPC] Recovery test: every %d. data abort restarts the instruction\n", n);
     }
 
     kprintf("[PPC] Setting up LRU\n");
