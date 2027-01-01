@@ -32,6 +32,9 @@
 
 #include "libm.h"
 
+/* Keep the final addition under the active rounding mode. */
+static const volatile double tiny = 0x1p-120;
+
 static const double atanhi[] = {
   4.63647609000806093515e-01, /* atan(0.5)hi 0x3FDDAC67, 0x0561BB4F */
   7.85398163397448278999e-01, /* atan(1.0)hi 0x3FE921FB, 0x54442D18 */
@@ -72,8 +75,7 @@ double atan(double x)
 	if (ix >= 0x44100000) {   /* if |x| >= 2^66 */
 		if (isnan(x))
 			return x + x;
-		z = atanhi[3] + 0x1p-120f;
-		return sign ? -z : z;
+		return sign ? -atanhi[3] - tiny : atanhi[3] + tiny;
 	}
 	if (ix < 0x3fdc0000) {    /* |x| < 0.4375 */
 		if (ix < 0x3e400000) {  /* |x| < 2^-27 */
