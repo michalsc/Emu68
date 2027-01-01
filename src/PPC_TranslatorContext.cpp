@@ -51,7 +51,15 @@ void PPCTranslatorContext::emitException(uint16_t type)
             handler before it has saved SRR0/SRR1, and overwrite them.
         */
         bic_immed(tmp, tmp, 2, 18),
+        /* Translation off, as every exception does */
+        bic_immed(tmp, tmp, 2, 28),
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR)),
+
+        /* Shadow space of the PPC follows MSR[DR] and MSR[PR], see src/aarch64/ppc_abort.c */
+        ldr_offset(ctx, REG_PC, __builtin_offsetof(PPCState, MMU_MODE)),
+        cbz(REG_PC, 3),
+        mov_immed_u16(REG_PC, 1, 0),
+        strb_offset(ctx, REG_PC, __builtin_offsetof(PPCState, INT.MMU)),
 
         /* Load new program counter */
         mov_immed_u16(REG_PC, type, 0),

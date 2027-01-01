@@ -248,12 +248,12 @@ static bool alloc_memory(struct shadow_ctx *ctx)
 {
     if (ctx->spaces == NULL)
     {
-        struct shadow_space *spaces = tlsf_malloc_aligned(tlsf, 2 * sizeof(struct shadow_space), 4096);
+        struct shadow_space *spaces = tlsf_malloc_aligned(tlsf, ctx->nspaces * sizeof(struct shadow_space), 4096);
 
         if (spaces == NULL)
             return false;
 
-        for (int s = 0; s < 2; s++)
+        for (int s = 0; s < ctx->nspaces; s++)
         {
             clear_table(&spaces[s].l1_low);
             clear_table(&spaces[s].l1_high);
@@ -322,7 +322,7 @@ static struct shadow_table *pool_get(struct shadow_ctx *ctx, int space, uint64_t
 
     ctx->space_tables[space]++;
 
-    const uint32_t used = ctx->space_tables[0] + ctx->space_tables[1];
+    const uint32_t used = ctx->space_tables[0] + ctx->space_tables[1] + ctx->space_tables[2];
     if (used > ctx->pool_peak)
     {
         ctx->pool_peak = used;
@@ -361,16 +361,15 @@ void shadow_flush_space(struct shadow_ctx *ctx, int space)
 
 void shadow_flush_all(struct shadow_ctx *ctx)
 {
-    shadow_flush_space(ctx, SHADOW_USER);
-    shadow_flush_space(ctx, SHADOW_SUPER);
+    for (int s = 0; s < ctx->nspaces; s++)
+        shadow_flush_space(ctx, s);
 }
 
 void shadow_flush_nonglobal(struct shadow_ctx *ctx)
 {
-    if (ctx->space_nonglobal[SHADOW_USER])
-        shadow_flush_space(ctx, SHADOW_USER);
-    if (ctx->space_nonglobal[SHADOW_SUPER])
-        shadow_flush_space(ctx, SHADOW_SUPER);
+    for (int s = 0; s < ctx->nspaces; s++)
+        if (ctx->space_nonglobal[s])
+            shadow_flush_space(ctx, s);
     dropped(ctx);
 }
 
@@ -497,6 +496,90 @@ bool shadow_switch(struct shadow_ctx *ctx, int space)
     return true;
 }
 
+static inline uint64_t bench_cycles(void)
+{
+    uint64_t c;
+    __asm__ volatile("isb; mrs %0, PMCCNTR_EL0" : "=r"(c) :: "memory");
+    return c;
+}
+
+void shadow_switch_bench(struct shadow_ctx *ctx, int a, int b)
+{
+    enum { N = 1000 };
+    const uint64_t empty = mmu_virt2phys((uintptr_t)&shadow_empty) | (ctx->asid_reserved << ASID_SHIFT);
+    uint64_t ttbr0, ttbr1, t0, isb, same0, same1, to_empty, full, only0;
+
+    if (!ctx->active)
+        return;
+
+    __asm__ volatile("mrs %0, TTBR0_EL1; mrs %1, TTBR1_EL1" : "=r"(ttbr0), "=r"(ttbr1));
+
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++)
+        __asm__ volatile("isb" ::: "memory");
+    isb = bench_cycles() - t0;
+
+    /* Same value written again */
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++)
+        __asm__ volatile("msr TTBR0_EL1, %0; isb" :: "r"(ttbr0) : "memory");
+    same0 = bench_cycles() - t0;
+
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++)
+        __asm__ volatile("msr TTBR1_EL1, %0; isb" :: "r"(ttbr1) : "memory");
+    same1 = bench_cycles() - t0;
+
+    /* TTBR0 to the empty table with the reserved ASID and back: ASID changes, TTBR1 stays */
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++)
+        __asm__ volatile("msr TTBR0_EL1, %0; isb; msr TTBR0_EL1, %1; isb" :: "r"(empty), "r"(ttbr0) : "memory");
+    to_empty = bench_cycles() - t0;
+
+    /* The real switch, between a and b */
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++) {
+        const int s = (i & 1) ? a : b;
+        load_tables(ctx, ctx->space_ttbr0[s], ctx->space_ttbr1[s]);
+    }
+    full = bench_cycles() - t0;
+
+    /* TTBR0 alone between a and b, TTBR1 of the space in use: not safe for the aliases, flushed below */
+    load_tables(ctx, ctx->space_ttbr0[ctx->current], ctx->space_ttbr1[ctx->current]);
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++) {
+        const int s = (i & 1) ? a : b;
+        __asm__ volatile("msr TTBR0_EL1, %0; isb" :: "r"(ctx->space_ttbr0[s]) : "memory");
+    }
+    only0 = bench_cycles() - t0;
+
+    /* Table base changes, ASID stays (that of a); ASID changes, table base stays (that of a). Flushed below */
+    const uint64_t base_a = ctx->space_ttbr0[a] & ~(0xffffULL << ASID_SHIFT);
+    const uint64_t base_b = ctx->space_ttbr0[b] & ~(0xffffULL << ASID_SHIFT);
+    const uint64_t asid_a = ctx->asid[a] << ASID_SHIFT, asid_b = ctx->asid[b] << ASID_SHIFT;
+    uint64_t base_only, asid_only;
+
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++)
+        __asm__ volatile("msr TTBR0_EL1, %0; isb" :: "r"(((i & 1) ? base_a : base_b) | asid_a) : "memory");
+    base_only = bench_cycles() - t0;
+
+    t0 = bench_cycles();
+    for (int i = 0; i < N; i++)
+        __asm__ volatile("msr TTBR0_EL1, %0; isb" :: "r"(base_a | ((i & 1) ? asid_a : asid_b)) : "memory");
+    asid_only = bench_cycles() - t0;
+
+    load_tables(ctx, ctx->space_ttbr0[ctx->current], ctx->space_ttbr1[ctx->current]);
+    tlbi_asid(ctx->asid[a]);
+    tlbi_asid(ctx->asid[b]);
+    tlbi_asid(ctx->asid_reserved);
+
+    kprintf("[MMU] %s switch bench, cycles per operation (%d runs): isb %d, TTBR0 same+isb %d, TTBR1 same+isb %d, "
+            "TTBR0 ASID change+isb %d, full switch %d, TTBR0 only switch %d, base only %d, ASID only %d\n", ctx->name, N,
+            (int)(isb / N), (int)(same0 / N), (int)(same1 / N), (int)(to_empty / (2 * N)), (int)(full / N),
+            (int)(only0 / N), (int)(base_only / N), (int)(asid_only / N));
+}
+
 void shadow_kernel_l1_changed(int idx, uint64_t desc)
 {
     if (idx >= 508)
@@ -509,14 +592,14 @@ void shadow_kernel_l1_changed(int idx, uint64_t desc)
         if (ctx == NULL)
             break;
 
-        ctx->spaces[SHADOW_USER].l1_high.e[idx] = desc;
-        ctx->spaces[SHADOW_SUPER].l1_high.e[idx] = desc;
+        for (int s = 0; s < ctx->nspaces; s++)
+            ctx->spaces[s].l1_high.e[idx] = desc;
     }
 }
 
 static void prepare_spaces(struct shadow_ctx *ctx)
 {
-    for (int s = 0; s < 2; s++)
+    for (int s = 0; s < ctx->nspaces; s++)
     {
         struct shadow_space *sp = &ctx->spaces[s];
 
@@ -597,10 +680,11 @@ void shadow_log_stats(const struct shadow_ctx *ctx)
         return;
     }
 
-    kprintf("[MMU] %s shadow tables: %s, space %s, pool %d tables at %p (phys %p), in use %d+%d, peak %d\n",
-        ctx->name, ctx->active ? "active" : "inactive", ctx->current == SHADOW_SUPER ? "super" : "user",
+    kprintf("[MMU] %s shadow tables: %s, space %s, pool %d tables at %p (phys %p), in use %d+%d+%d, peak %d\n",
+        ctx->name, ctx->active ? "active" : "inactive",
+        ctx->current == SHADOW_SUPER ? "super" : ctx->current == SHADOW_REAL ? "real" : "user",
         ctx->pool_size, ctx->pool, ctx->pool_phys,
-        ctx->space_tables[SHADOW_USER], ctx->space_tables[SHADOW_SUPER], ctx->pool_peak);
+        ctx->space_tables[SHADOW_USER], ctx->space_tables[SHADOW_SUPER], ctx->space_tables[SHADOW_REAL], ctx->pool_peak);
     kprintf("[MMU] %s counters: activations %d, pages %d, blocks %d, page flushes %d, space flushes %d, pool full %d, map changes %d\n",
         ctx->name, ctx->stats.activations, ctx->stats.pages, ctx->stats.blocks, ctx->stats.page_flushes,
         ctx->stats.space_flushes, ctx->stats.pool_full, ctx->stats.map_changes);

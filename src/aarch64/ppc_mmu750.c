@@ -166,7 +166,7 @@ void ppc750_translate(const struct ppc_mmu_regs *mmu, uint32_t msr, enum ppc750_
     const uint32_t *bat = fetch ? mmu->IBAT : mmu->DBAT;
     const uint32_t valid = user ? BATU_VP : BATU_VS;
 
-    for (int i = 0; i < 8; i += 2)
+    for (int i = 0; i < 16; i += 2)
     {
         const uint32_t upper = bat[i];
 
@@ -286,7 +286,7 @@ int ppc750_selftest(void)
 
     for (int i = 0; i < 16; i++)
         mmu.SR[i] = 0;
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 16; i++)
         mmu.IBAT[i] = mmu.DBAT[i] = 0;
     mmu.SDR1 = TEST_HTAB;
 

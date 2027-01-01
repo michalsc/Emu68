@@ -19,6 +19,7 @@
 #include "config.h"
 #include "PPC.h"
 #include "A64.h"
+#include <emu68/ppc/ppc_mmu.h>
 
 namespace Emu68::PPC {
 
@@ -124,7 +125,8 @@ static bool isReadableSPR(uint32_t spr)
         case 272 ... 279:   /* SPRG0..SPRG7 */
         case 282:           /* EAR - not implemented */
         case 287:           /* PVR */
-        case 528 ... 543:   /* IBAT0..IBAT3, DBAT0..DBAT3 - stored only */
+        case 528 ... 543:   /* IBAT0..IBAT3, DBAT0..DBAT3 */
+        case 560 ... 575:   /* IBAT4..IBAT7, DBAT4..DBAT7 (750GX/FX, always enabled) */
         case 900 ... 906:   /* Emu68 counters */
         case 916 ... 921:   /* Emu68 JIT status and control */
         case 936 ... 943:   /* Performance monitor, user access - not implemented */
@@ -171,6 +173,67 @@ int emitIllegalInstruction(PPCTranslatorContext *tc)
     tc->emitStop();
 
     return 1;
+}
+
+/*
+    Offset of a BAT register in PPCState. Pairs 0-3 are SPR 528-543, pairs 4-7 (750GX/FX) are
+    SPR 560-575; IBATs and DBATs are stored in two arrays of eight pairs each.
+*/
+static constexpr uint32_t batOffset(uint32_t spr)
+{
+    const uint32_t high = spr >= 560;
+    const uint32_t n = spr - (high ? 560 : 528);        /* 0-15: IBATs 0-7, DBATs 8-15 */
+    const uint32_t index = (n & 7) + (high ? 8 : 0);
+    return (n < 8 ? __builtin_offsetof(PPCState, IBAT) : __builtin_offsetof(PPCState, DBAT)) + 4 * index;
+}
+
+static_assert(batOffset(528) == __builtin_offsetof(PPCState, IBAT), "IBAT0U");
+static_assert(batOffset(543) == __builtin_offsetof(PPCState, DBAT) + 4 * 7, "DBAT3L");
+static_assert(batOffset(560) == __builtin_offsetof(PPCState, IBAT) + 4 * 8, "IBAT4U");
+static_assert(batOffset(575) == __builtin_offsetof(PPCState, DBAT) + 4 * 15, "DBAT7L");
+
+/*
+    MMU work for the main loop (see src/aarch64/ppc_abort.c): any unit exit returns to the main loop
+    while INT64 is not zero. Only needed once the guest has turned translation on: all units are
+    translated again at that moment, the MMU registers are taken from PPCState then.
+*/
+static void emitMMUWork(PPCTranslatorContext *tc, uint8_t ctx, uint8_t tmp)
+{
+    if (!ppc_mmu_enabled)
+        return;
+
+    tc->emit({
+        mov_immed_u16(tmp, 1, 0),
+        str_offset(ctx, tmp, __builtin_offsetof(PPCState, MMU_REGS)),
+        strb_offset(ctx, tmp, __builtin_offsetof(PPCState, INT.MMU))
+    });
+}
+
+/*
+    New MSR is in msr, stored already. If MSR[DR] or MSR[PR] differ from the shadow space in use,
+    the main loop has to switch it. rfi, mtmsr and sc end the unit. Until the guest turns translation
+    on only MSR[DR] is looked at (MMU_MODE is 0 then), changes of PR cost nothing.
+*/
+static void emitMMUModeCheck(PPCTranslatorContext *tc, uint8_t ctx, uint8_t msr)
+{
+    GPR tmp = GPR::allocate();
+
+    if (ppc_mmu_enabled) {
+        tc->emit({
+            ldr_offset(ctx, tmp, __builtin_offsetof(PPCState, MMU_MODE)),
+            eor_reg(tmp, tmp, msr, LSL, 0),
+            tbnz(tmp, 4, 2),        /* DR */
+            tbz(tmp, 14, 3),        /* PR */
+            mov_immed_u16(tmp, 1, 0),
+            strb_offset(ctx, tmp, __builtin_offsetof(PPCState, INT.MMU))
+        });
+    } else {
+        tc->emit({
+            tbz(msr, 4, 3),         /* DR */
+            mov_immed_u16(tmp, 1, 0),
+            strb_offset(ctx, tmp, __builtin_offsetof(PPCState, INT.MMU))
+        });
+    }
 }
 
 /*
@@ -275,12 +338,16 @@ int mtmsr(PPCTranslatorContext *tc, uint32_t opcode)
     tc->emit({
         /* Clear top + POW, ILE */
         bic_immed(tmp, reg_rs, 16, 16),
-        /* Clear IP, IR, DR, RI, LE */
-        bic_immed(tmp, tmp, 8, 0),
+        /* Clear LE, RI and bits 2-3; IR and DR are kept since the 750 MMU exists */
+        bic_immed(tmp, tmp, 4, 0),
+        /* Clear IP and bit 7 */
+        bic_immed(tmp, tmp, 2, 26),
         /* Set IP again */
         orr_immed(tmp, tmp, 1, 26),
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR))
     });
+
+    emitMMUModeCheck(tc, ctx, tmp);
 
     /* Stop here */
     tc->advancePC(4);
@@ -290,8 +357,9 @@ int mtmsr(PPCTranslatorContext *tc, uint32_t opcode)
 }
 
 /*
-    mtsr, mtsrin, mfsr and mfsrin. Segment registers are stored only, there is no translation yet.
-    The indexed forms take the register number from bits 0-3 of rB.
+    mtsr, mtsrin, mfsr and mfsrin. The indexed forms take the register number from bits 0-3 of rB.
+    A write asks the main loop to compare the MMU registers with those the shadow tables were made
+    from, at the end of the unit (isync, rfi and sc end units too).
 */
 static int segmentRegister(PPCTranslatorContext *tc, uint32_t opcode, bool write, bool indexed)
 {
@@ -318,6 +386,7 @@ static int segmentRegister(PPCTranslatorContext *tc, uint32_t opcode, bool write
         if (write) {
             GPR reg_rs = tc->mapGPRForRead(reg);
             tc->emit(str_regoffset(base, reg_rs, index, UXTW, 1));
+            emitMMUWork(tc, ctx, index);
         } else {
             GPR reg_rd = tc->mapGPRForWrite(reg);
             tc->emit(ldr_regoffset(base, reg_rd, index, UXTW, 1));
@@ -327,7 +396,9 @@ static int segmentRegister(PPCTranslatorContext *tc, uint32_t opcode, bool write
 
         if (write) {
             GPR reg_rs = tc->mapGPRForRead(reg);
+            GPR tmp = GPR::allocate();
             tc->emit(str_offset(ctx, reg_rs, offset));
+            emitMMUWork(tc, ctx, tmp);
         } else {
             GPR reg_rd = tc->mapGPRForWrite(reg);
             tc->emit(ldr_offset(ctx, reg_rd, offset));
@@ -360,8 +431,8 @@ int mfsrin(PPCTranslatorContext *tc, uint32_t opcode)
 }
 
 /*
-    tlbie. There is no translation yet, so there is nothing to drop. Only the privilege is checked,
-    in user mode PowerPC 750 raises the program exception.
+    tlbie. The shadow entries of the page are dropped by the main loop, the unit ends here so that
+    no access behind it uses them. In user mode PowerPC 750 raises the program exception.
 */
 int tlbie(PPCTranslatorContext *tc, uint32_t opcode)
 {
@@ -370,7 +441,26 @@ int tlbie(PPCTranslatorContext *tc, uint32_t opcode)
 
     SupervisorCheck sc(tc);
 
+    /* Translation never turned on: there is nothing to drop */
+    if (!ppc_mmu_enabled) {
+        tc->advancePC(4);
+        return 1;
+    }
+
+    GPR reg_rb = tc->mapGPRForRead((opcode >> 11) & 31);
+    GPR ctx = tc->getCTX();
+    GPR tmp = GPR::allocate();
+
+    tc->emit({
+        /* Bit 0: pending */
+        orr_immed(tmp, reg_rb, 1, 0),
+        str_offset(ctx, tmp, __builtin_offsetof(PPCState, TLBIE_EA))
+    });
+
+    emitMMUWork(tc, ctx, tmp);
+
     tc->advancePC(4);
+    tc->emitStop();
 
     return 1;
 }
@@ -427,12 +517,12 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                 break;
             case 25:    /* SDR1 */
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, SDR1)));
+                emitMMUWork(tc, ctx, tmp);
                 break;
-            case 528 ... 535:   /* IBAT0U..IBAT3L */
-                tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, IBAT) + 4 * (spr - 528)));
-                break;
-            case 536 ... 543:   /* DBAT0U..DBAT3L */
-                tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, DBAT) + 4 * (spr - 536)));
+            case 528 ... 543:   /* IBAT0U..IBAT3L, DBAT0U..DBAT3L */
+            case 560 ... 575:   /* IBAT4U..IBAT7L, DBAT4U..DBAT7L */
+                tc->emit(str_offset(ctx, reg_rs, batOffset(spr)));
+                emitMMUWork(tc, ctx, tmp);
                 break;
             case 26:    /* SRR0 */
                 tc->emit({
@@ -571,11 +661,9 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
             case 25:    /* SDR1 */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, SDR1)));
                 break;
-            case 528 ... 535:   /* IBAT0U..IBAT3L */
-                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, IBAT) + 4 * (spr - 528)));
-                break;
-            case 536 ... 543:   /* DBAT0U..DBAT3L */
-                tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, DBAT) + 4 * (spr - 536)));
+            case 528 ... 543:   /* IBAT0U..IBAT3L, DBAT0U..DBAT3L */
+            case 560 ... 575:   /* IBAT4U..IBAT7L, DBAT4U..DBAT7L */
+                tc->emit(ldr_offset(ctx, reg_rd, batOffset(spr)));
                 break;
             case 26:    /* SRR0 */
                 tc->emit(ldr_offset(ctx, reg_rd, __builtin_offsetof(PPCState, SRR0)));
@@ -1307,6 +1395,8 @@ int sc(PPCTranslatorContext *tc, uint32_t opcode)
         
         /* Set supervisor mode in MSR, clear EE to disable interrupts */
         bic_immed(tmp, tmp, 2, 18),
+        /* Translation off */
+        bic_immed(tmp, tmp, 2, 28),
 
         /* Load new program counter */
         mov_immed_u16(REG_PC, 0xc00, 0),
@@ -1315,6 +1405,8 @@ int sc(PPCTranslatorContext *tc, uint32_t opcode)
         /* Store updated MSR */
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR))
     });
+
+    emitMMUModeCheck(tc, ctx, tmp);
 
     tc->emitStop();
 
@@ -1336,6 +1428,11 @@ int rfi(PPCTranslatorContext *tc, uint32_t opcode)
         ldr_offset(ctx, tmp, __builtin_offsetof(PPCState, SRR1)),
         bic_immed(tmp, tmp, 1, 14),
         str_offset(ctx, tmp, __builtin_offsetof(PPCState, MSR)),
+    });
+
+    emitMMUModeCheck(tc, ctx, tmp);
+
+    tc->emit({
 
         /* Load SRR0, store into PC */
         ldr_offset(ctx, REG_PC, __builtin_offsetof(PPCState, SRR0)),

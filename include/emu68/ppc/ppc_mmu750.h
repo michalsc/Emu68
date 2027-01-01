@@ -28,8 +28,8 @@ extern "C" {
 struct ppc_mmu_regs {
     uint32_t SDR1;
     uint32_t SR[16];
-    uint32_t IBAT[8];       /* IBAT0U, IBAT0L, ... IBAT3L */
-    uint32_t DBAT[8];       /* DBAT0U, DBAT0L, ... DBAT3L */
+    uint32_t IBAT[16];      /* IBAT0U, IBAT0L, ... IBAT7L (750GX/FX: SPR 528-535, 560-567) */
+    uint32_t DBAT[16];      /* DBAT0U, DBAT0L, ... DBAT7L (750GX/FX: SPR 536-543, 568-575) */
 };
 
 enum ppc750_access {

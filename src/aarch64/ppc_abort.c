@@ -8,8 +8,8 @@
 
 /*
     Data aborts in translated PPC code: recovery of the PPC state at the beginning of the faulting
-    instruction, see emu68/ppc/ppc_record.h, and shadow translation tables of the PPC (test mode
-    only so far, see ppc_data_abort()).
+    instruction, see emu68/ppc/ppc_record.h, and data translation of the PPC with shadow tables
+    (see emu68/ppc/ppc_mmu.h): one space for each of MSR[DR] = 0 (identity), supervisor and user.
 
     Runs in the exception handler of the PPC core. Registers x0-x18 of the interrupted code are in
     the frame, the others and SIMD are live: guest registers sit in x13-x29, in the lanes of v20-v26
@@ -24,13 +24,13 @@
 #include <emu68/ppc/ppc_record.h>
 #include <emu68/aarch64/shadow.h>
 #include <emu68/m68k/mmu040.h>
+#include <emu68/ppc/ppc_mmu.h>
+#include <emu68/ppc/ppc_mmu750.h>
 
 /* JIT area of the PPC, set by InitPPC() */
 uintptr_t ppc_jit_base;
 uintptr_t ppc_jit_size;
 
-/* offsetof(PPCState, FPR), from PPC_ExecutionLoop.cpp */
-extern const uint32_t ppc_state_fpr_offset;
 
 /* Return to the main loop, in place of the unit. See PPC_ExecutionLoop.cpp */
 extern void ppc_unit_landing(void);
@@ -45,16 +45,47 @@ volatile uint32_t ppc_restarts_without_record;
 #define DESC_AP_RO      0x80ULL
 
 /*
-    Shadow tables of the PPC, used by CPU core of the PPC only. Its own ASIDs, the m68k has 1-3.
-    So far only the supervisor space is used, with identity translation (see ppc_data_abort()).
+    Shadow tables of the PPC, used by the core of the PPC only. Its own ASIDs, the m68k has 1-3.
+    While they are active the main map is never used by the PPC: MSR[DR] = 0 has a space of its own
+    with identity translation, otherwise the global entries of the main map would have to be dropped
+    from the TLB at every switch.
 */
 #define ASID_PPC_RESERVED   4
 #define ASID_PPC_USER       5
 #define ASID_PPC_SUPER      6
+#define ASID_PPC_REAL       7
 
-static struct shadow_ctx ppc_shadow = SHADOW_CTX_INIT("PPC", ASID_PPC_USER, ASID_PPC_SUPER, ASID_PPC_RESERVED, 0, 0);
+static struct shadow_ctx ppc_shadow = SHADOW_CTX_INIT3("PPC", ASID_PPC_USER, ASID_PPC_SUPER, ASID_PPC_REAL,
+                                                       ASID_PPC_RESERVED, 0, 0);
 
 volatile uint32_t ppc_shadow_active;
+volatile uint32_t ppc_mmu_enabled;
+uint32_t ppc_records_forced;
+uint32_t ppc_switch_bench;
+
+/* MMU registers the shadow entries were made from, compared lazily (see ppc_mmu_work()) */
+static struct ppc_mmu_regs seen_regs;
+
+volatile uint32_t ppc_mmu_dsi;
+volatile uint32_t ppc_mmu_switches;
+volatile uint32_t ppc_mmu_checks;
+volatile uint32_t ppc_mmu_changes;
+volatile uint32_t ppc_mmu_tlbies;
+uint32_t ppc_mmu_trips;             /* PPC core only, as the two below */
+uint64_t ppc_mmu_trip_cycles;
+uint64_t ppc_mmu_switch_cycles;
+volatile uint32_t ppc_mmu_last_dar;
+volatile uint32_t ppc_mmu_last_dsisr;
+
+#define MSR_DR          PPC750_MSR_DR
+#define MSR_IR          PPC750_MSR_IR
+#define MSR_PR          PPC750_MSR_PR
+#define MSR_IP          PPC750_MSR_IP
+#define MSR_ME          PPC750_MSR_ME
+#define MSR_ILE         PPC750_MSR_ILE
+
+#define STATE32(state, field)   (*(volatile uint32_t *)((uintptr_t)(state) + ppc_state_offsets.field))
+#define STATE8(state, field)    (*(volatile uint8_t *)((uintptr_t)(state) + ppc_state_offsets.field))
 
 /* Chaos mode: every n-th fill restarts the instruction instead, every 256 * n fills drop everything */
 uint32_t ppc_chaos_interval;
@@ -153,7 +184,7 @@ int ppc_recover(uint64_t *frame, uint64_t elr)
             continue;
 
         if (e & PPC_RREG_FPR)
-            ((uint64_t *)(state + ppc_state_fpr_offset))[PPC_RREG_GUEST(e)] = read_fp(PPC_RREG_HOST(e));
+            ((uint64_t *)(state + ppc_state_offsets.fpr))[PPC_RREG_GUEST(e)] = read_fp(PPC_RREG_HOST(e));
         else
             write_home(PPC_RREG_GUEST(e), (uint32_t)frame[PPC_RREG_HOST(e)]);
     }
@@ -174,52 +205,221 @@ int ppc_recover(uint64_t *frame, uint64_t elr)
     return 1;
 }
 
-/* Start using the shadow tables on the core of the PPC, in chaos mode only for now */
+static int space_of(uint32_t msr)
+{
+    if (!(msr & MSR_DR))
+        return SHADOW_REAL;
+
+    return (msr & MSR_PR) ? SHADOW_USER : SHADOW_SUPER;
+}
+
+static void snapshot_regs(const void *state)
+{
+    const struct ppc_mmu_regs *mmu = (const struct ppc_mmu_regs *)((uintptr_t)state + ppc_state_offsets.mmu);
+
+    seen_regs = *mmu;
+}
+
+/* Chaos mode: shadow tables from the start, in the space with identity translation */
 void ppc_shadow_start(void)
 {
     if (ppc_chaos_interval == 0 || ppc_shadow_active)
         return;
 
-    if (shadow_activate(&ppc_shadow, SHADOW_SUPER)) {
+    if (shadow_activate(&ppc_shadow, SHADOW_REAL)) {
         ppc_shadow_active = 1;
-        kprintf("[PPC] Shadow tables on (chaos mode): pool %d tables, ASIDs %d/%d\n",
-            ppc_shadow.pool_size, ASID_PPC_USER, ASID_PPC_SUPER);
+        kprintf("[PPC] Shadow tables on (chaos mode): pool %d tables, ASIDs %d/%d/%d\n",
+            ppc_shadow.pool_size, ASID_PPC_USER, ASID_PPC_SUPER, ASID_PPC_REAL);
     } else {
         kprintf("[PPC] No memory for the shadow tables, chaos mode off\n");
     }
 }
 
-/* Back to the main map, e.g. when the PPC is parked for an Amiga reset */
+/* Back to the main map, when the PPC is parked for an Amiga reset. Translation starts off again */
 void ppc_shadow_stop(void)
 {
+    ppc_mmu_enabled = 0;
+    ppc_records_enabled = ppc_records_forced;
+
     if (!ppc_shadow_active)
         return;
 
     ppc_shadow_active = 0;
     shadow_deactivate(&ppc_shadow);
     shadow_log_stats(&ppc_shadow);
+    kprintf("[PPC] MMU: %d DSI exceptions, %d space switches, %d register checks (%d changed), %d tlbie\n",
+        ppc_mmu_dsi, ppc_mmu_switches, ppc_mmu_checks, ppc_mmu_changes, ppc_mmu_tlbies);
+    if (ppc_mmu_switches && ppc_mmu_trips)
+        kprintf("[PPC] MMU: %d main loop trips, %d cycles each; %d cycles per space switch\n",
+            ppc_mmu_trips, (uint32_t)(ppc_mmu_trip_cycles / ppc_mmu_trips),
+            (uint32_t)(ppc_mmu_switch_cycles / ppc_mmu_switches));
+    ppc_mmu_switches = ppc_mmu_checks = ppc_mmu_changes = ppc_mmu_tlbies = ppc_mmu_trips = 0;
+    ppc_mmu_trip_cycles = ppc_mmu_switch_cycles = 0;
 }
 
-/*
-    Main map changed (overlay, Zorro, ROM) since the shadow entries were made? Drop them. Called
-    from the main loop with PPC registers live: this file uses no register of the PPC state.
-*/
 void ppc_shadow_check(void)
 {
     if (shadow_map_changed(&ppc_shadow))
         ppc_shadow_drops++;
 }
 
-/*
-    Data abort on the core of the PPC while its shadow tables are active. Chaos mode: the translation
-    is the identity, guest address = address in the main map, as without shadow tables. A page which
-    is memory in the main map gets a shadow entry and the access is repeated. Everything else (the
-    Amiga bus, writes to read-only memory, cache maintenance) is left to the usual handlers.
+void ppc_mmu_sync(void *state)
+{
+    const uint32_t msr = STATE32(state, msr);
 
-    To test the recovery, every n-th fill restarts the instruction from the main loop through its
-    record instead, and every 256 * n fills all shadow entries are dropped.
+    /* 0 until translation is on: only MSR[DR] is checked by the translated code then */
+    STATE32(state, mmu_mode) = ppc_mmu_enabled ? msr & (MSR_DR | MSR_PR) : 0;
+
+    if (ppc_shadow_active) {
+        const uint64_t t0 = ppc_mmu_cycles();
+
+        if (shadow_switch(&ppc_shadow, space_of(msr))) {
+            ppc_mmu_switches++;
+            ppc_mmu_switch_cycles += ppc_mmu_cycles() - t0;
+        }
+    }
+}
+
+void ppc_mmu_enable(void *state)
+{
+    snapshot_regs(state);
+    STATE32(state, mmu_regs) = 0;
+
+    if (!ppc_shadow_active) {
+        if (!shadow_activate(&ppc_shadow, space_of(STATE32(state, msr)))) {
+            kprintf("[PPC] MMU: no memory for the shadow tables, translation is ignored!\n");
+            return;
+        }
+        ppc_shadow_active = 1;
+    }
+
+    ppc_mmu_sync(state);
+
+    if (ppc_switch_bench)
+        shadow_switch_bench(&ppc_shadow, SHADOW_USER, SHADOW_SUPER);
+
+    kprintf("[PPC] MMU: translation turned on, MSR=%08x SDR1=%08x, pool %d tables\n",
+        STATE32(state, msr), seen_regs.SDR1, ppc_shadow.pool_size);
+}
+
+/*
+    tlbie: a PTE belongs to a VSID, not to an effective segment, and several segments may hold the
+    same VSID. The page index is dropped in all 16 segments of both translated spaces. BAT blocks
+    are not affected, shadow_flush_pages() skips blocks.
 */
-int ppc_data_abort(uint64_t *frame, uint64_t elr, uint64_t esr, uint64_t far)
+static void drop_tlbie(uint32_t ea)
+{
+    for (uint32_t seg = 0; seg < 16; seg++) {
+        const uint32_t va = (seg << 28) | (ea & 0x0ffff000);
+
+        shadow_flush_pages(&ppc_shadow, SHADOW_USER, va, 4096);
+        shadow_flush_pages(&ppc_shadow, SHADOW_SUPER, va, 4096);
+    }
+}
+
+int ppc_mmu_work(void *state)
+{
+    const uint32_t msr = STATE32(state, msr);
+
+    if (!ppc_mmu_enabled) {
+        if (msr & (MSR_DR | MSR_IR)) {
+            ppc_mmu_enabled = 1;
+            ppc_records_enabled = 1;
+            return 1;
+        }
+
+        /* Nothing to do yet */
+        STATE32(state, tlbie_ea) = 0;
+        STATE32(state, mmu_mode) = 0;
+        return 0;
+    }
+
+    if (!ppc_shadow_active)
+        return 0;
+
+    const uint32_t tlbie = STATE32(state, tlbie_ea);
+
+    if (tlbie & 1) {
+        STATE32(state, tlbie_ea) = 0;
+        drop_tlbie(tlbie);
+        ppc_mmu_tlbies++;
+    }
+
+    /*
+        Lazy comparison, only after SDR1, an SR or a BAT was written: guests reload all SRs and BATs
+        at every task switch, mostly with the same values. A changed SR, DBAT or SDR1 drops both
+        translated spaces; IBATs are for the instruction side, not translated yet. A change of
+        MSR[DR]/MSR[PR] alone (every exception and rfi) goes straight to the switch below.
+    */
+    if (STATE32(state, mmu_regs)) {
+        const struct ppc_mmu_regs *mmu = (const struct ppc_mmu_regs *)((uintptr_t)state + ppc_state_offsets.mmu);
+        bool changed = mmu->SDR1 != seen_regs.SDR1;
+
+        STATE32(state, mmu_regs) = 0;
+        ppc_mmu_checks++;
+
+        for (int i = 0; i < 16 && !changed; i++)
+            changed = mmu->SR[i] != seen_regs.SR[i];
+        for (int i = 0; i < 16 && !changed; i++)
+            changed = mmu->DBAT[i] != seen_regs.DBAT[i];
+
+        if (changed) {
+            shadow_flush_space(&ppc_shadow, SHADOW_USER);
+            shadow_flush_space(&ppc_shadow, SHADOW_SUPER);
+            snapshot_regs(state);
+            ppc_mmu_changes++;
+        }
+    }
+
+    ppc_mmu_sync(state);
+
+    return 0;
+}
+
+/*
+    DSI at the instruction which faulted at elr: the state goes back to its beginning through the
+    record, then the exception is entered as on the 750.
+*/
+static int deliver_dsi(uint64_t *frame, uint64_t elr, uint32_t ea, uint32_t dsisr)
+{
+    if (!ppc_recover(frame, elr)) {
+        kprintf("[PPC] MMU: DSI at %08x (DSISR %08x) outside of translated code, ELR=%p\n", ea, dsisr, elr);
+        return 0;
+    }
+
+    uintptr_t state;
+    __asm__ volatile(".arch_extension simd\n\tumov %0, v21.d[1]":"=r"(state));
+
+    const uint32_t msr = STATE32(state, msr);
+
+    STATE32(state, srr0) = (uint32_t)frame[18];
+    STATE32(state, srr1) = msr & 0x87c0ffff;
+    STATE32(state, dar) = ea;
+    STATE32(state, dsisr) = dsisr;
+    STATE32(state, msr) = msr & (MSR_IP | MSR_ILE | MSR_ME);
+    frame[18] = ((msr & MSR_IP) ? 0xfff00000 : 0) | 0x300;
+
+    /* The main loop switches to the space of MSR[DR] = 0 */
+    STATE8(state, int_mmu) = 1;
+
+    ppc_mmu_dsi++;
+    ppc_mmu_last_dar = ea;
+    ppc_mmu_last_dsisr = dsisr;
+
+    return 1;
+}
+
+/*
+    Data abort on the core of the PPC while its shadow tables are active. The space in use follows
+    MSR: identity for MSR[DR] = 0, otherwise the 750 translation. A page which is memory in the main
+    map gets a shadow entry and the access is repeated; pages with C = 0 are entered read only, the
+    first store comes here again and sets C. A translation fault becomes a DSI. Accesses to the Amiga
+    bus, writes to read-only memory and cache maintenance are left to the usual handlers.
+
+    Chaos mode: every n-th fill restarts the instruction through its record instead, every 256 * n
+    fills all entries are dropped.
+*/
+int ppc_data_abort(uint64_t *frame, uint64_t elr, uint64_t esr, uint64_t far, int64_t *delta)
 {
     const uint32_t dfsc = esr & 0x3f;
     const uint32_t half = far >> 32;
@@ -241,14 +441,43 @@ int ppc_data_abort(uint64_t *frame, uint64_t elr, uint64_t esr, uint64_t far)
 
     const uint32_t ea = (uint32_t)far;
     const bool write = (esr & (1 << 6)) != 0;
+    const int space = ppc_shadow.current;
+    uint32_t pa = ea;
+    bool writable = true;
+    bool large = false;
+
+    if (space != SHADOW_REAL)
+    {
+        uintptr_t state;
+        __asm__ volatile(".arch_extension simd\n\tumov %0, v21.d[1]":"=r"(state));
+
+        const enum ppc750_access access = write ? PPC750_STORE : PPC750_LOAD;
+        struct ppc750_result r;
+
+        ppc750_translate((const struct ppc_mmu_regs *)(state + ppc_state_offsets.mmu), STATE32(state, msr),
+                         access, ea, &r, 0, 0);
+
+        if (r.fault != PPC750_OK)
+            return deliver_dsi(frame, elr, ea, ppc750_dsisr(r.fault, access));
+
+        pa = r.pa;
+        writable = r.writable;
+
+        /* A BAT of 2MB or more, with the same offset in the 2MB block: one AArch64 block */
+        large = r.bat && (r.block_mask & 0x001fffff) == 0 && ((ea ^ pa) & 0x001fffff) == 0;
+    }
+
     struct m68k_target t;
 
-    m68k_phys_resolve(ea, &t);
+    m68k_phys_resolve(pa, &t);
 
-    if (t.desc == 0 || (write && (t.desc & DESC_AP_RO)))
+    if (t.desc == 0 || (write && (t.desc & DESC_AP_RO))) {
+        /* The usual handlers emulate the access at the physical address */
+        *delta = (int64_t)pa - (int64_t)ea;
         return 0;
+    }
 
-    if (++chaos_fill_counter >= ppc_chaos_interval) {
+    if (ppc_chaos_interval && ++chaos_fill_counter >= ppc_chaos_interval) {
         chaos_fill_counter = 0;
 
         /* The instruction faults again, then it gets its entry */
@@ -258,12 +487,17 @@ int ppc_data_abort(uint64_t *frame, uint64_t elr, uint64_t esr, uint64_t far)
         }
     }
 
-    /* 4K pages only, they fault more often */
-    shadow_install(&ppc_shadow, SHADOW_SUPER, ea, t.desc, t.block != 0,
-        ((t.desc & DESC_AP_RO) ? 0 : SHADOW_WRITABLE) | SHADOW_GLOBAL);
+    unsigned flags = SHADOW_GLOBAL;
+
+    if (writable && !(t.desc & DESC_AP_RO))
+        flags |= SHADOW_WRITABLE;
+    if (large)
+        flags |= SHADOW_LARGE;
+
+    shadow_install(&ppc_shadow, space, ea, t.desc, t.block != 0, flags);
     ppc_shadow_fills++;
 
-    if (++chaos_drop_counter >= 256 * ppc_chaos_interval) {
+    if (ppc_chaos_interval && ++chaos_drop_counter >= 256 * ppc_chaos_interval) {
         chaos_drop_counter = 0;
         shadow_flush_all(&ppc_shadow);
         ppc_shadow_drops++;

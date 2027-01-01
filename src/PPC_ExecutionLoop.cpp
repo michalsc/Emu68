@@ -30,6 +30,7 @@
 #include <emu68/aarch64/cores.h>
 #include <emu68/ppc/ppc_record.h>
 #include <emu68/ppc/ppc_mmu750.h>
+#include <emu68/ppc/ppc_mmu.h>
 #include "devicetree.h"
 #include "globals.h"
 
@@ -52,9 +53,21 @@ static_assert(MMU_REG_AT(IBAT) == __builtin_offsetof(ppc_mmu_regs, IBAT), "PPCSt
 static_assert(MMU_REG_AT(DBAT) == __builtin_offsetof(ppc_mmu_regs, DBAT), "PPCState.DBAT");
 #undef MMU_REG_AT
 
-/* extern: a const at namespace scope has internal linkage otherwise, also inside extern "C" { } */
-extern const uint32_t ppc_state_fpr_offset;
-const uint32_t ppc_state_fpr_offset = __builtin_offsetof(Emu68::PPC::PPCState, FPR);
+/* PPCState for the C part of the MMU. extern: a const at namespace scope has internal linkage otherwise */
+extern const struct ppc_state_offsets ppc_state_offsets;
+const struct ppc_state_offsets ppc_state_offsets = {
+    .fpr = __builtin_offsetof(Emu68::PPC::PPCState, FPR),
+    .msr = __builtin_offsetof(Emu68::PPC::PPCState, MSR),
+    .srr0 = __builtin_offsetof(Emu68::PPC::PPCState, SRR0),
+    .srr1 = __builtin_offsetof(Emu68::PPC::PPCState, SRR1),
+    .dar = __builtin_offsetof(Emu68::PPC::PPCState, DAR),
+    .dsisr = __builtin_offsetof(Emu68::PPC::PPCState, DSISR),
+    .mmu = __builtin_offsetof(Emu68::PPC::PPCState, SDR1),
+    .mmu_mode = __builtin_offsetof(Emu68::PPC::PPCState, MMU_MODE),
+    .tlbie_ea = __builtin_offsetof(Emu68::PPC::PPCState, TLBIE_EA),
+    .mmu_regs = __builtin_offsetof(Emu68::PPC::PPCState, MMU_REGS),
+    .int_mmu = __builtin_offsetof(Emu68::PPC::PPCState, INT.MMU),
+};
 extern uintptr_t ppc_jit_base;
 extern uintptr_t ppc_jit_size;
 extern uint32_t ppc_restart_interval;
@@ -271,6 +284,26 @@ static inline struct PPCState *getCTX()
     return ctx;
 }
 
+/*
+    Drop all translation units, e.g. when the guest turns translation on: from then on every unit
+    needs recovery records. Context saved.
+*/
+static void FlushJIT(struct PPCState *ctx)
+{
+    jit_ppc.reset();
+    LRU.clear();
+    for (auto &b: ICache) {
+        b.clear();
+    }
+    cache.invalidateAll();
+    jump_cache.invalidateAll();
+
+    /* Chain slots and jump cache entries of the old units must not be used */
+    ctx->JIT_EPOCH++;
+    ctx->JIT_UNIT_COUNT = 0;
+    ctx->JIT_CACHE_FREE = jit_ppc.free_size();
+}
+
 void PPCMainLoop()
 {
     struct PPCState *ctx = GET_HOST_CTX();
@@ -308,6 +341,27 @@ void PPCMainLoop()
                 ctx->INT64 = 0ULL;
                 saveContext(ctx);
                 return;
+            }
+
+            /* MMU registers or MSR[DR]/MSR[PR] changed, tlbie, or DSI: see src/aarch64/ppc_abort.c */
+            if (ctx->INT.MMU) {
+                const uint64_t t0 = ppc_mmu_cycles();
+
+                ctx->INT.MMU = 0;
+                ppc_mmu_trips++;
+
+                if (unlikely(ppc_mmu_work(ctx))) {
+                    /* Translation turned on: shadow tables on, and all units have to get records */
+                    saveContext(ctx);
+                    ppc_mmu_enable(ctx);
+                    FlushJIT(ctx);
+                    loadContext(ctx);
+#if EMU68_PPC_CHAINING
+                    slot = nullptr;
+#endif
+                }
+
+                ppc_mmu_trip_cycles += ppc_mmu_cycles() - t0;
             }
 
             uint32_t vector = 0;
@@ -363,6 +417,10 @@ void PPCMainLoop()
 
                 /* Set PC to new vector */
                 PC = vector;
+
+                /* Translation is off now */
+                if (unlikely(ppc_shadow_active))
+                    ppc_mmu_sync(ctx);
             }
         }
 
@@ -432,13 +490,26 @@ void PPCMainLoop()
         /* Left through the landing, PC points to the instruction to be executed again */
         if (unlikely(aborted))
         {
+            static uint32_t reported_restarts;
+            static uint32_t reported_dsi;
             const uint32_t n = ppc_restarts;
+            const uint32_t d = ppc_mmu_dsi;
 
             /* Report the test of the recovery now and then: 1st, 2nd, 4th... restart */
-            if (n != 0 && (n & (n - 1)) == 0) {
+            if (n != reported_restarts && (n & (n - 1)) == 0) {
+                reported_restarts = n;
                 saveContext(ctx);
                 kprintf("[PPC] Restart #%d at %08x, %d without record, %d shadow fills, %d drops\n",
                     n, ctx->PC, ppc_restarts_without_record, ppc_shadow_fills, ppc_shadow_drops);
+                loadContext(ctx);
+            }
+
+            /* DSI exceptions: 1st, 2nd, 4th... */
+            if (d != reported_dsi && (d & (d - 1)) == 0) {
+                reported_dsi = d;
+                saveContext(ctx);
+                kprintf("[PPC] MMU: DSI #%d, DAR=%08x DSISR=%08x SRR0=%08x, %d shadow fills\n",
+                    d, ppc_mmu_last_dar, ppc_mmu_last_dsisr, ctx->SRR0, ppc_shadow_fills);
                 loadContext(ctx);
             }
         }
@@ -481,6 +552,7 @@ extern "C" void InitPPC()
     /* Debug: recovery records in all units, see emu68/ppc/ppc_record.h */
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-records")) {
         ppc_records_enabled = 1;
+        ppc_records_forced = 1;
         kprintf("[PPC] Recovery records enabled\n");
     }
 
@@ -489,6 +561,11 @@ extern "C" void InitPPC()
         turned into a restart of the faulting instruction from the main loop, through its record.
         The instruction faults again and is handled as usual then. Default n is 16.
     */
+    /* Debug: cycles of the parts of a shadow space switch, measured when the guest turns translation on */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-switchbench")) {
+        ppc_switch_bench = 1;
+    }
+
     /* Debug: self test of the PowerPC 750 address translation, see emu68/ppc/ppc_mmu750.h */
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-selftest")) {
         ppc750_selftest();
@@ -499,26 +576,33 @@ extern "C" void InitPPC()
         filled on first touch, every n-th fill restarts the instruction through its record instead,
         every 256 * n fills all entries are dropped. Default n is 16.
     */
+    /* Value 0 is off, as given through the ppc overlay (mmu_chaos=0, mmu_restart=0) */
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-chaos")) {
         uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-chaos", 16, FALSE);
 
-        /* With 1 every fill would be restarted, forever */
-        if (n < 2) n = 2;
+        if (n != 0) {
+            /* With 1 every fill would be restarted, forever */
+            if (n < 2) n = 2;
 
-        ppc_records_enabled = 1;
-        ppc_chaos_interval = n;
-        kprintf("[PPC] Chaos mode: every %d. shadow fill restarts the instruction\n", n);
+            ppc_records_enabled = 1;
+            ppc_records_forced = 1;
+            ppc_chaos_interval = n;
+            kprintf("[PPC] Chaos mode: every %d. shadow fill restarts the instruction\n", n);
+        }
     }
 
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-restart")) {
         uint32_t n = dt_get_property_value_u32(dt_find_node("/emu68/diag"), "ppc-mmu-restart", 16, FALSE);
 
-        /* With 1 every fault would be restarted, forever */
-        if (n < 2) n = 2;
+        if (n != 0) {
+            /* With 1 every fault would be restarted, forever */
+            if (n < 2) n = 2;
 
-        ppc_records_enabled = 1;
-        ppc_restart_interval = n;
-        kprintf("[PPC] Recovery test: every %d. data abort restarts the instruction\n", n);
+            ppc_records_enabled = 1;
+            ppc_records_forced = 1;
+            ppc_restart_interval = n;
+            kprintf("[PPC] Recovery test: every %d. data abort restarts the instruction\n", n);
+        }
     }
 
     kprintf("[PPC] Setting up LRU\n");

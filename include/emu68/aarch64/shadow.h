@@ -24,6 +24,8 @@
 
 #define SHADOW_USER             0
 #define SHADOW_SUPER            1
+#define SHADOW_REAL             2   /* translation off, only in contexts with three spaces */
+#define SHADOW_MAX_SPACES       3
 
 #define SHADOW_POOL_PAGES       1024
 #define SHADOW_POOL_PAGES_MIN   64
@@ -55,13 +57,14 @@ struct shadow_table;
 struct shadow_ctx {
     /* Set up by the owner, see SHADOW_CTX_INIT */
     const char *            name;
-    uint64_t                asid[2];        /* user and supervisor space */
+    uint8_t                 nspaces;        /* 2: user and supervisor, 3: also real */
+    uint64_t                asid[SHADOW_MAX_SPACES];
     uint64_t                asid_reserved;  /* used while TTBR0 is switched */
     void                    (*dropped)(void);   /* called after translations were dropped, may be NULL */
     void                    (*notify)(unsigned event, uint32_t a, uint32_t b);  /* SHADOW_EV_*, may be NULL */
 
     /* Allocated on the first activation */
-    struct shadow_space *   spaces;         /* [SHADOW_USER] and [SHADOW_SUPER] */
+    struct shadow_space *   spaces;         /* [SHADOW_USER], [SHADOW_SUPER] (and [SHADOW_REAL]) */
     struct shadow_table *   pool;           /* L3 tables */
     uint64_t                pool_phys;
     uint32_t                pool_size;
@@ -69,29 +72,43 @@ struct shadow_ctx {
     uint32_t                seen_generation;
     uint8_t                 active;
     uint8_t                 current;        /* space in use */
-    uint8_t                 space_used[2];      /* bit n: entries in the n-th GB */
-    uint8_t                 space_nonglobal[2];
+    uint8_t                 space_used[SHADOW_MAX_SPACES];      /* bit n: entries in the n-th GB */
+    uint8_t                 space_nonglobal[SHADOW_MAX_SPACES];
     uint16_t                pool_free;
-    uint16_t                space_first[2];     /* L3 tables of a space form a list in pool_next */
-    uint16_t                space_last[2];
+    uint16_t                space_first[SHADOW_MAX_SPACES];     /* L3 tables of a space form a list in pool_next */
+    uint16_t                space_last[SHADOW_MAX_SPACES];
     uint16_t                pool_next[SHADOW_POOL_PAGES];
-    uint64_t                space_ttbr0[2];
-    uint64_t                space_ttbr1[2];
+    uint64_t                space_ttbr0[SHADOW_MAX_SPACES];
+    uint64_t                space_ttbr1[SHADOW_MAX_SPACES];
 
-    uint16_t                space_tables[2];    /* L3 tables in use by the space */
+    uint16_t                space_tables[SHADOW_MAX_SPACES];    /* L3 tables in use by the space */
     uint32_t                pool_peak;          /* most L3 tables in use at once */
     struct shadow_stats     stats;
 };
 
 #define SHADOW_CTX_INIT(_name, _asid_user, _asid_super, _asid_reserved, _dropped, _notify) { \
     .name = (_name),                                                \
-    .asid = { (_asid_user), (_asid_super) },                        \
+    .nspaces = 2,                                                   \
+    .asid = { (_asid_user), (_asid_super), 0 },                     \
     .asid_reserved = (_asid_reserved),                              \
     .dropped = (_dropped),                                          \
     .notify = (_notify),                                            \
     .pool_free = 0xffff,                                            \
-    .space_first = { 0xffff, 0xffff },                              \
-    .space_last = { 0xffff, 0xffff },                               \
+    .space_first = { 0xffff, 0xffff, 0xffff },                      \
+    .space_last = { 0xffff, 0xffff, 0xffff },                       \
+}
+
+/* Context with a third space for accesses with translation off (identity) */
+#define SHADOW_CTX_INIT3(_name, _asid_user, _asid_super, _asid_real, _asid_reserved, _dropped, _notify) { \
+    .name = (_name),                                                \
+    .nspaces = 3,                                                   \
+    .asid = { (_asid_user), (_asid_super), (_asid_real) },          \
+    .asid_reserved = (_asid_reserved),                              \
+    .dropped = (_dropped),                                          \
+    .notify = (_notify),                                            \
+    .pool_free = 0xffff,                                            \
+    .space_first = { 0xffff, 0xffff, 0xffff },                      \
+    .space_last = { 0xffff, 0xffff, 0xffff },                       \
 }
 
 /*
@@ -105,6 +122,9 @@ void shadow_deactivate(struct shadow_ctx *ctx);
 
 /* Use the other space. Returns true if it was changed */
 bool shadow_switch(struct shadow_ctx *ctx, int space);
+
+/* Debug: cycles of the parts of a switch between spaces a and b, printed. The context has to be active. */
+void shadow_switch_bench(struct shadow_ctx *ctx, int a, int b);
 
 /*
     Map one 4K page of logical address va. desc is the descriptor of the main map for the
