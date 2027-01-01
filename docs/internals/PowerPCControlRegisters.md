@@ -36,7 +36,7 @@ Accessing an unknown register raises a program exception in both user and superv
 Two groups of registers do not raise an exception in supervisor mode:
 
 * Read only registers ``916`` to ``919`` and ``PVR``: ``mtspr`` is ignored (in user mode it raises the program exception).
-* Registers which exist in PowerPC 750, but are not implemented by Emu68: ``mfspr`` returns ``0`` and ``mtspr`` is ignored. These are ``SDR1``, ``EAR``, ``IBAT0`` to ``IBAT3``, ``DBAT0`` to ``DBAT3``, ``HID0``, ``HID1``, ``IABR``, ``DABR``, ``L2CR``, ``ICTC``, ``THRM1`` to ``THRM3``, and the performance monitor (``952`` to ``959``). Its user level copies ``936`` to ``943`` return ``0`` in user mode, too, but cannot be written. Writes to the time base registers ``284`` and ``285`` are ignored. Since ``EAR`` always reads as ``0``, external control is disabled and the ``eciwx`` and ``ecowx`` instructions raise a DSI exception (vector ``0x300``).
+* Registers which exist in PowerPC 750, but are not implemented by Emu68: ``mfspr`` returns ``0`` and ``mtspr`` is ignored. These are ``SDR1``, ``EAR``, ``IBAT0`` to ``IBAT3``, ``DBAT0`` to ``DBAT3``, ``HID0``, ``HID1``, ``IABR``, ``DABR``, ``L2CR``, ``ICTC``, ``THRM1`` to ``THRM3``, and the performance monitor (``952`` to ``959``). Its user level copies ``936`` to ``943`` return ``0`` in user mode, too, but cannot be written. Since ``EAR`` always reads as ``0``, external control is disabled and the ``eciwx`` and ``ecowx`` instructions raise a DSI exception (vector ``0x300``).
 
 When the Amiga is reset, the PowerPC starts again from its reset vector. ``JITCTRL`` and ``JITCTRL2`` return to their defaults, ``BASE``, ``KSCRATCH0``, ``KSCRATCH1``, ``INSNCNT``, ``IDLE`` and ``JITCMISS`` are cleared. ``ARMCNT`` keeps counting.
 
@@ -155,7 +155,7 @@ Counts down with the frequency given by ``CNTFRQ``. When it expires, a decrement
 
 ### TBL, TBU
 
-The time base is available through the ``mftb`` instruction only, not through ``mfspr``. It runs with the frequency given by ``CNTFRQ`` and is the same counter the M68k reads from ``CNTVALLO`` and ``CNTVALHI``, thus timestamps of both CPUs can be compared directly. It cannot be set.
+The time base is read with ``mftb``, or with ``mfspr`` from ``268`` and ``269`` as newer compilers emit it. It runs with the frequency given by ``CNTFRQ``. After reset it is the same counter the M68k reads from ``CNTVALLO`` and ``CNTVALHI``, thus timestamps of both CPUs can be compared directly. In supervisor mode it can be set with ``mtspr`` to ``284`` (``TBL``) and ``285`` (``TBU``), as on PowerPC 750: the written half replaces the current one and the time base keeps counting from there, a carry out of ``TBL`` reaches ``TBU``. From then on PowerPC and M68k timestamps differ by the amount the time base was moved. powerpc.library does not set it; the AmigaOS 4 HAL does (it writes ``0`` and reads the time base back after 50 ms to find its decrementer period). The time base starts from the ``CNTPCT_EL0`` value again after every reset.
 
 ### PVR
 

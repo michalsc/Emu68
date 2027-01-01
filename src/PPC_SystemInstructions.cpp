@@ -149,8 +149,8 @@ static bool isReadableSPR(uint32_t spr)
 static bool isWritableSPR(uint32_t spr)
 {
     switch (spr) {
-        case 284:           /* TBL - not implemented */
-        case 285:           /* TBU - not implemented */
+        case 284:           /* TBL, supervisor write (TB_OFFSET) */
+        case 285:           /* TBU, supervisor write (TB_OFFSET) */
             return true;
         case 268:           /* TBL/TBU are read here, written through 284/285 */
         case 269:
@@ -276,6 +276,10 @@ int externalControl(PPCTranslatorContext *tc, uint32_t opcode)
     return 1;
 }
 
+/* ldr64/str64 with a scaled 12-bit offset */
+static_assert(__builtin_offsetof(PPCState, TB_OFFSET) % 8 == 0 && __builtin_offsetof(PPCState, TB_OFFSET) < 32768,
+              "PPCState.TB_OFFSET");
+
 int mftb(PPCTranslatorContext *tc, uint32_t opcode)
 {
     /* Sanity check */
@@ -291,8 +295,14 @@ int mftb(PPCTranslatorContext *tc, uint32_t opcode)
 
     GPR reg_rd = tc->mapGPRForWrite(rd);
     GPR tmp = GPR::allocate();
+    GPR off = GPR::allocate();
 
-    tc->emit(mrs(tmp, sys_CNTPCT_EL0));
+    /* Time base = CNTPCT_EL0 + TB_OFFSET (set by mttbl/mttbu) */
+    tc->emit({
+        mrs(tmp, sys_CNTPCT_EL0),
+        ldr64_offset(tc->getCTX(), off, __builtin_offsetof(PPCState, TB_OFFSET)),
+        add64_reg(tmp, tmp, off, LSL, 0)
+    });
 
     if (tbr == 268) // TBL
         tc->emit( mov_reg(reg_rd, tmp));
@@ -506,6 +516,23 @@ int mtspr(PPCTranslatorContext *tc, uint32_t opcode)
                 break;
             case 19:   /* DAR */
                 tc->emit(str_offset(ctx, reg_rs, __builtin_offsetof(PPCState, DAR)));
+                break;
+            case 284:   /* TBL */
+            case 285:   /* TBU */
+                /*
+                    The time base keeps counting, so only the offset is stored: replace one half of
+                    the current value, offset = new value - CNTPCT_EL0. A carry out of TBL after the
+                    write reaches TBU as on PowerPC.
+                */
+                tmp2 = GPR::allocate();
+                tc->emit({
+                    mrs(tmp, sys_CNTPCT_EL0),
+                    ldr64_offset(ctx, tmp2, __builtin_offsetof(PPCState, TB_OFFSET)),
+                    add64_reg(tmp2, tmp, tmp2, LSL, 0),
+                    bfi64(tmp2, reg_rs, spr == 284 ? 0 : 32, 32),
+                    sub64_reg(tmp2, tmp2, tmp, LSL, 0),
+                    str64_offset(ctx, tmp2, __builtin_offsetof(PPCState, TB_OFFSET))
+                });
                 break;
             case 22:    /* DEC */
                 tc->emit({
@@ -779,19 +806,21 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                 });
                 break;
             case 268: /* TBL - mfspr form of mftb, emitted by newer compilers (Power ISA 2.x) */
-                tmp = GPR::allocate();
-                tc->emit({
-                    mrs(tmp, sys_CNTPCT_EL0),
-                    mov_reg(reg_rd, tmp)
-                });
-                break;
             case 269: /* TBU */
+            {
                 tmp = GPR::allocate();
+                GPR off = GPR::allocate();
                 tc->emit({
                     mrs(tmp, sys_CNTPCT_EL0),
-                    lsr64(reg_rd, tmp, 32)
+                    ldr64_offset(tc->getCTX(), off, __builtin_offsetof(PPCState, TB_OFFSET)),
+                    add64_reg(tmp, tmp, off, LSL, 0)
                 });
+                if (spr == 268)
+                    tc->emit(mov_reg(reg_rd, tmp));
+                else
+                    tc->emit(lsr64(reg_rd, tmp, 32));
                 break;
+            }
             case 916:   /* JIT_CACHE_TOTAL, user readable (see above) */
                 tc->emit(ldr_offset(tc->getCTX(), reg_rd, __builtin_offsetof(PPCState, JIT_CACHE_TOTAL)));
                 break;
