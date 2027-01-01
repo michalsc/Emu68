@@ -52,6 +52,11 @@ extern JumpCache jump_cache;
 
 PPCLocalState *local_state;
 
+/* Recovery records for precise exceptions, see emu68/ppc/ppc_record.h */
+extern "C" uint32_t ppc_records_enabled;
+uint32_t ppc_records_enabled = 0;
+static uint32_t record_words;
+
 uint32_t *ppc_high;
 uint32_t *ppc_low;
 uint32_t * ppc_entry_point;
@@ -1579,6 +1584,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
     local_translator.tc_FPUChecked = false;
     local_translator.resetTargetKnown();
     local_translator.tc_InsnCount = 0;
+    local_translator.recordsBegin(ppc_records_enabled != 0);
 
     uint32_t *last_rev_jump = (uint32_t *)0xffffffff;
 
@@ -1660,6 +1666,7 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
         }
 
         local_translator.putToLocalState(&local_state[local_translator.tc_InsnCount]);
+        local_translator.recordInsn();
 
         insn_consumed = EmitINSN(&local_translator);
 
@@ -1970,6 +1977,33 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
     // Put a marker at the end of translation unit
     local_translator.emitStop();
 
+    /* Recovery records follow the code, they are found through the magic words */
+    record_words = local_translator.recordsFinish();
+
+    if (debug && record_words) {
+        const ppc_record *rec = ppc_record_find((uintptr_t)local_translator.tc_CodeStart);
+        kprintf("[PPC] Recovery records: %d instructions, %d registers, %d words\n", rec->count, rec->nregs, record_words);
+
+        for (uint32_t i = 0; i < rec->count; i++) {
+            const ppc_insn_record *r = &rec->insn[i];
+
+            kprintf("[PPC]   %08x @%04x #%d:", r->ppc, r->host_offset, r->insn_count);
+            for (uint32_t j = 0; j < r->nregs; j++) {
+                uint32_t e = ppc_record_regs(rec)[r->regs + j];
+                kprintf(" %s%d=%s%d", (e & PPC_RREG_FPR) ? "f" : "r", PPC_RREG_GUEST(e),
+                    (e & PPC_RREG_FPR) ? "d" : "w", PPC_RREG_HOST(e));
+                if (PPC_RREG_STORED(e) != PPC_RREG_NOT_STORED)
+                    kprintf("(stored @%04x)", PPC_RREG_STORED(e));
+            }
+            kprintf("\n");
+
+            /* The lookup has to find this record again, or a later one starting at the same place */
+            const ppc_insn_record *found = ppc_record_insn(rec, r->host_offset);
+            if (found == nullptr || found < r || found->host_offset != r->host_offset)
+                kprintf("[PPC]   Lookup of @%04x failed!\n", r->host_offset);
+        }
+    }
+
     if (InsnCount != nullptr)
         *InsnCount = local_translator.tc_InsnCount;
 
@@ -2005,7 +2039,8 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     asm volatile("mrs %0, CNTPCT_EL0":"=r"(time_start));
     uint32_t insn_count = 0;
     uintptr_t line_length = PPC_Translate(ppccodeptr, &insn_count);
-    uintptr_t arm_insn_count = line_length/4 - 1;
+    /* Stop marker and recovery records are not instructions */
+    uintptr_t arm_insn_count = line_length/4 - 1 - record_words;
     uintptr_t unit_length = (line_length + 63 + sizeof(PPCTranslationUnit)) & ~63;
     asm volatile("mrs %0, CNTPCT_EL0":"=r"(time_end));
 

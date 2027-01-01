@@ -28,6 +28,8 @@
 #include "cache.h"
 #include "mmu.h"
 #include <emu68/aarch64/cores.h>
+#include <emu68/ppc/ppc_record.h>
+#include "devicetree.h"
 
 #define jit_tlsf DO_NOT_USE_jit_tlsf
 
@@ -394,6 +396,12 @@ extern "C" void InitPPC()
     __asm__ volatile("dsb ish":::"memory");
 
     kprintf("[PPC] InitPPC() on CPU%d\n", emu68_ppc_core);
+
+    /* Debug: recovery records in all units, see emu68/ppc/ppc_record.h */
+    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-records")) {
+        ppc_records_enabled = 1;
+        kprintf("[PPC] Recovery records enabled\n");
+    }
 
     kprintf("[PPC] Setting up LRU\n");
 

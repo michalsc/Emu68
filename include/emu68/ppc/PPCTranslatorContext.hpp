@@ -17,6 +17,8 @@
 #include <emu68/FPR>
 #include <emu68/ppc/RegisterNode>
 #include <emu68/ppc/PPCLocalState.hpp>
+#include <emu68/ppc/ppc_record.h>
+#include <emu68/jit_control.h>
 
 #include "support.h"
 
@@ -66,6 +68,17 @@ class PPCTranslatorContext : public TranslatorContext {
     }
 
     void purgeFlushStore();
+
+    /* Recovery records of the unit being translated, see emu68/ppc/ppc_record.h */
+    static constexpr uint32_t REC_MAX_INSN = 2 * (JCCB_INSN_DEPTH_MASK + 1);
+    static constexpr uint32_t REC_MAX_REGS = REC_MAX_INSN * 36;
+    bool rec_on = false;
+    bool rec_overflow = false;
+    ppc_insn_record *rec_insn = nullptr;
+    uint32_t *rec_regs = nullptr;
+    uint32_t rec_insn_count = 0;
+    uint32_t rec_reg_count = 0;
+    void recordStored(uint8_t reg, bool fpr);
 
 public:
     PPCTranslatorContext() : TranslatorContext(), tc_pc_rel(0), reg_ctx(0xff), tc_target_known(false) {
@@ -119,6 +132,15 @@ public:
     void flushAllFPRs();
     void flushAllGPRs();
     void putToLocalState(PPCLocalState *ls);
+
+    /*
+        Recovery records. recordsBegin() at the start of a translation, recordInsn() at the start of
+        every instruction, recordsFinish() behind the stop marker: it emits the records and returns
+        their size in words. With on == false nothing is recorded or emitted.
+    */
+    void recordsBegin(bool on);
+    void recordInsn();
+    uint32_t recordsFinish();
 
     uint32_t* save();
     uint32_t* restore();
