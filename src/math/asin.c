@@ -76,8 +76,8 @@ double asin(double x)
 		uint32_t lx;
 		GET_LOW_WORD(lx, x);
 		if (((ix-0x3ff00000) | lx) == 0)
-			/* asin(1) = +-pi/2 with inexact */
-			return x*pio2_hi + 0x1p-120f;
+			/* Keep the sign on both parts of pi/2 for directed rounding. */
+			return x*pio2_hi + x*pio2_lo;
 		return 0/(x-x);
 	}
 	/* |x| < 0.5 */
