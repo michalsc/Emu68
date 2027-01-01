@@ -13,10 +13,11 @@ double atanh(double x)
 	y = u.f;
 
 	if (e < 0x3ff - 1) {
-		if (e < 0x3ff - 32) {
-			/* handle underflow */
+		if (e < 0x3ff - 27) {
+			/* Round just away from zero without underflowing the correction. */
 			if (e == 0)
 				FORCE_EVAL((float)y);
+			return (x*0x1p60 + x)*0x1p-60;
 		} else {
 			/* |x| < 0.5, up to 1.7ulp error */
 			y = 0.5*log1p(2*y + 2*y*y/(1-y));
