@@ -33,6 +33,7 @@
 #include "devicetree.h"
 #include "globals.h"
 #include <emu68/ppc/PPCCodeFetch.hpp>
+#include <emu68/ppc/PPCFirmware.hpp>
 
 namespace Emu68::PPC {
 
@@ -1833,7 +1834,8 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
     if (orig_ppccodeptr != local_translator.getPC()) inner_loop = FALSE;
 
     if (inner_loop && local_translator.tc_InsnCount == 1 && local_translator.getPC()[0] == 0x48000000) {
-        kprintf("[PPC] Replacing ARM opcode %08x for the endless PPC loop\n", local_translator.tc_CodePtr[-1]);
+        kprintf("[PPC] Replacing ARM opcode %08x at %08x for the endless PPC loop\n", local_translator.tc_CodePtr[-1],
+        local_translator.getPC());
         
         /* This is an endless loop, intentional or not. Change it to WFI/WFE loop to conserve power */
         local_translator.tc_CodePtr--;
@@ -2218,8 +2220,12 @@ PPCTranslationUnit *ppcVerifyUnit(PPCTranslationUnit *unit)
         const bool readable = code_fetch.begin(GET_HOST_CTX(), entry, translated, user) == 0 &&
                               code_fetch.keyBits() == (unit->ptu_PPCAddress & 3);
 
-        /* Quick path - ROM is always valid as long as we don't use any fancy remapping, at least on Amiga */
-        if (readable && !translated && unit->ptu_PPCAddress >= 0xfff00000 && unit->ptu_PPCAddress < 0xffff0000) {
+        /*
+            Quick path - the ROM is always valid as long as we don't use any fancy remapping, at least
+            on Amiga. Not the vectors at its start: they are RAM, a guest may replace them
+            (PPCFirmware.hpp, from x86ume 8fd0a65)
+        */
+        if (readable && !translated && isFirmwareROM(unit->ptu_PPCLow, unit->ptu_PPCHigh)) {
             /* Update EPOCH of the unit */
             unit->ptu_Epoch = GET_EPOCH();
 

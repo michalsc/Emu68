@@ -32,6 +32,7 @@
 #include <emu68/ppc/ppc_mmu750.h>
 #include <emu68/ppc/ppc_mmu.h>
 #include <emu68/ppc/PPCCodeFetch.hpp>
+#include <emu68/ppc/PPCFirmware.hpp>
 #include "devicetree.h"
 #include "globals.h"
 
@@ -113,6 +114,7 @@ LRUCache __used__ cache __attribute__((aligned(64)));
 JumpCache jump_cache;
 
 __attribute__((aligned(4096))) uint8_t ppc_tmp_stack[65536];
+__attribute__((aligned(4096))) uint8_t ppc_vectors[PPC_VECTOR_SIZE];    /* PPCFirmware.hpp */
 __attribute__((aligned(4096))) 
 #include "boards/ppc_rom.h"
 
@@ -668,9 +670,8 @@ extern "C" void InitPPC()
     Emu68::PPC::local_state = (struct Emu68::PPC::PPCLocalState *)tlsf_malloc(tlsf, sizeof(Emu68::PPC::PPCLocalState)*(JCCB_INSN_DEPTH_MASK + 1)*2);
     kprintf("[PPC] ICache array at %p\n", Emu68::PPC::ICache);
 
-    kprintf("[PPC] Mapping PPC ROM at 0x%08x - 0x%08x\n", 0xfff00000, 0xfff00000 + Emu68::PPC::ppc_rom_img_len - 1);
+    Emu68::PPC::mapPPCFirmware(Emu68::PPC::ppc_rom_img);
     kprintf("[PPC] Mapping PPC boot stack at 0x%08x - 0x%08x\n", 0xfff00000 - sizeof(Emu68::PPC::ppc_tmp_stack), 0xfff00000 - 1);
-    mmu_map(mmu_virt2phys((uintptr_t)Emu68::PPC::ppc_rom_img), 0xfff00000, Emu68::PPC::ppc_rom_img_len, MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_READ_ONLY | MMU_ATTR_CACHED, 0);
     mmu_map(mmu_virt2phys((uintptr_t)Emu68::PPC::ppc_tmp_stack), 0xfff00000 - sizeof(Emu68::PPC::ppc_tmp_stack), sizeof(Emu68::PPC::ppc_tmp_stack), MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_CACHED, 0);
 }
 
@@ -889,6 +890,9 @@ extern "C" void StartupPPC()
             leave there an old one which the PPC has not taken before the reset.
         */
         bzero(Emu68::PPC::ppc_tmp_stack, sizeof(Emu68::PPC::ppc_tmp_stack));
+
+        /* Vectors a guest installed at 0xfff00000 do not survive into the next boot (PPCFirmware.hpp) */
+        Emu68::PPC::reloadPPCVectors(Emu68::PPC::ppc_rom_img);
 
         /* Parked: PauseForReset may return now. The next round waits in PPC_EnterRunning() */
         __atomic_store_n(&g_ppc_run_state, PPC_PARKED, __ATOMIC_RELEASE);
