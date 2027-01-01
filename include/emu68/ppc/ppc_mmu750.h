@@ -84,12 +84,6 @@ static inline uint32_t ppc750_dsisr(uint32_t fault, enum ppc750_access access)
     return fault | (access == PPC750_STORE ? PPC750_DSISR_STORE : 0);
 }
 
-/*
-    Self test with a page table of its own, no guest memory is used. Prints the results and returns
-    the number of failures. Only where kprintf may be used.
-*/
-int ppc750_selftest(void);
-
 #ifdef __cplusplus
 }
 #endif

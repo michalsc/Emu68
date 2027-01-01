@@ -622,11 +622,6 @@ extern "C" void InitPPC()
         ppc_switch_bench = 1;
     }
 
-    /* Debug: self test of the PowerPC 750 address translation, see emu68/ppc/ppc_mmu750.h */
-    if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-selftest")) {
-        ppc750_selftest();
-    }
-
     /*
         Debug: chaos mode. Shadow tables on the PPC core with identity translation: every page is
         filled on first touch, every n-th fill restarts the instruction through its record instead,
