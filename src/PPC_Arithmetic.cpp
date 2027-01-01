@@ -17,6 +17,7 @@
 #include "config.h"
 #include "PPC.h"
 #include "A64.h"
+#include <emu68/ppc/PPCCodeFetch.hpp>
 
 namespace Emu68::PPC::Emit {
 
@@ -96,7 +97,9 @@ int addis(PPCTranslatorContext* tc, uint32_t opcode)
         GPR arm_rd = tc->mapGPRForWrite(rd);
         
         /* If next opcode is ori or addi to the same register, then it is a load immediate */
-        uint32_t opcode2 = cache_read_32_phys(ICACHE, (uint32_t)(uintptr_t)(tc->getPC() + 1));
+        /* Not readable (other page of translated code): no load immediate, 0 matches neither */
+        uint32_t opcode2 = 0;
+        code_fetch.read((uint32_t)(uintptr_t)(tc->getPC() + 1), opcode2);
         uint32_t expected = (rd << 21) | (rd << 16);
         /* ADDI with rA = 0 loads its immediate independently of the preceding ADDIS. */
         if ((opcode2 & 0xffff0000) == (expected | (24 << 26)) ||

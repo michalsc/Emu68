@@ -31,6 +31,7 @@
 #include <emu68/ppc/ppc_record.h>
 #include <emu68/ppc/ppc_mmu750.h>
 #include <emu68/ppc/ppc_mmu.h>
+#include <emu68/ppc/PPCCodeFetch.hpp>
 #include "devicetree.h"
 #include "globals.h"
 
@@ -232,10 +233,19 @@ static __used__ void PrintContext(struct PPCState *ppc)
     kprintf("[PPC]             0x%08x, 0x%08x, 0x%08x, 0x%08x }\n", BE32(ppc->SPRG[4]), BE32(ppc->SPRG[5]), BE32(ppc->SPRG[6]), BE32(ppc->SPRG[7]));
 }
 
-static inline uint32_t * FindUnitQuick()
+/*
+    Address part of the unit key: PC, with bit 0 set for translated code (MSR[IR] = 1). Before the
+    guest has turned translation on bit 0 is always clear, nothing differs from before.
+*/
+static inline uint32_t CodeKey(const struct PPCState *ctx, uint32_t pc)
+{
+    return pc | ((ctx->MSR >> 5) & ppc_mmu_enabled);
+}
+
+static inline uint32_t * FindUnitQuick(uint32_t key_pc)
 {
 #if EMU68_USE_LRU
-    uint32_t *code = cache.findBlock(PC);
+    uint32_t *code = cache.findBlock(key_pc);
 
     if (likely(code != NULL))
         return code;
@@ -250,12 +260,12 @@ static inline uint32_t * FindUnitQuick()
     } u;
 
     u.ptu_Epoch = GET_EPOCH();
-    u.ptu_PPCAddress = PC;
+    u.ptu_PPCAddress = key_pc;
 
     uint64_t key = u.ptu_Key;
 
     /* Perform search */
-    uint32_t hash = (PC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+    uint32_t hash = (key_pc >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
     Emu68::List<PPCTranslationUnit> &bucket = ICache[hash];
 
     /* Go through the list of translated units */
@@ -361,6 +371,20 @@ void PPCMainLoop()
 #endif
                 }
 
+                /*
+                    Translation of code may have changed (tlbie, segment register, IBAT, SDR1): all
+                    units are verified again through the new translation before they run, as after
+                    icbi. Translated code that is not there any more ends in an ISI then.
+                */
+                if (ppc_code_changed) {
+                    ppc_code_changed = 0;
+                    cache.invalidateAll();
+                    ctx->JIT_EPOCH = JIT_EPOCH_NEXT_UNITS(ctx->JIT_EPOCH);
+#if EMU68_PPC_CHAINING
+                    slot = nullptr;
+#endif
+                }
+
                 ppc_mmu_trip_cycles += ppc_mmu_cycles() - t0;
             }
 
@@ -424,8 +448,9 @@ void PPCMainLoop()
             }
         }
 
-        /* Find unit in the hashtable based on the PC value */
-        uint32_t *code = FindUnitQuick();
+        /* Find unit in the hashtable based on the PC value, and MSR[IR] */
+        const uint32_t key_pc = CodeKey(ctx, PC);
+        uint32_t *code = FindUnitQuick(key_pc);
 
         /* Unit does not exist? It has to be verified or translated first */
         if (unlikely(code == NULL))
@@ -437,14 +462,14 @@ void PPCMainLoop()
 
             /* Perform search without testing Epoch */
             PPCTranslationUnit *node = nullptr;
-            uint32_t hash = (copyPC >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
+            uint32_t hash = (key_pc >> EMU68_HASHSHIFT) & EMU68_HASHMASK;
             auto bucket = &ICache[hash];
 
             /* Go through the list of translated units */
             for(auto n: *bucket)
             {
                 /* Check if unit is found */
-                if (n->ptu_PPCAddress == copyPC)
+                if (n->ptu_PPCAddress == key_pc)
                 {
                     /* Node found, most likely Epoch broken */
                     node = ppcVerifyUnit(n);
@@ -453,6 +478,34 @@ void PPCMainLoop()
             }
 
             if (node == NULL) {
+                /*
+                    The code has to be fetched first. With MSR[IR] = 1 the entry may not be translatable:
+                    ISI, the guest continues at its handler. PPC_GetTranslationUnit() reads through
+                    code_fetch as prepared here.
+                */
+                struct PPCState *state = getCTX();
+                const uint32_t cause = code_fetch.begin(state, copyPC, key_pc & 1);
+
+                if (unlikely(cause)) {
+                    __asm__ volatile("clrex" ::: "memory");
+
+                    state->SRR0 = copyPC;
+                    state->SRR1 = (state->MSR & 0x87c0ffff) | cause;
+                    state->MSR &= MSR_IP | MSR_ILE | MSR_ME;
+                    state->PC = ((state->MSR & MSR_IP) ? 0xfff00000 : 0) | 0x400;
+                    ppc_mmu_sync(state);
+
+                    const uint32_t n = ++ppc_mmu_isi;
+                    if ((n & (n - 1)) == 0)
+                        kprintf("[PPC] MMU: ISI #%d at %08x, SRR1=%08x\n", n, copyPC, state->SRR1);
+
+                    loadContext(state);
+#if EMU68_PPC_CHAINING
+                    slot = nullptr;
+#endif
+                    continue;
+                }
+
                 /* Get the code. This never fails */
                 node = PPC_GetTranslationUnit((uint32_t *)(uintptr_t)copyPC);
             }
@@ -471,7 +524,7 @@ void PPCMainLoop()
             Previous unit was left through a chained exit. If the epoch has not changed since then
             (the unit with the slot still exists) and the exit leads here, link it with this unit.
         */
-        if (slot != nullptr && slot_epoch == ctx->JIT_EPOCH && slot->cs_PPCAddress == PC)
+        if (slot != nullptr && slot_epoch == ctx->JIT_EPOCH && slot->cs_PPCAddress == key_pc)
         {
             slot->cs_HostEntry = (uintptr_t)code;
             slot->cs_Epoch = slot_epoch;
@@ -479,7 +532,7 @@ void PPCMainLoop()
         /* The target of the exit was not known, let the code find it in the jump cache next time */
         else if (slot == nullptr)
         {
-            jump_cache.insert(ctx->JIT_EPOCH, PC, code);
+            jump_cache.insert(ctx->JIT_EPOCH, key_pc, code);
         }
 #endif
 

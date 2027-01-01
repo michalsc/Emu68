@@ -136,6 +136,7 @@ set(EMU68_FILES
     src/PPC_Translator.cpp
     src/PPC_ExecutionLoop.cpp
     src/PPC_TranslatorContext.cpp
+    src/PPC_CodeFetch.cpp
     src/PPC_LoadStore.cpp
     src/PPC_FPU.cpp
     src/PPC_SystemInstructions.cpp
@@ -247,7 +248,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_FLAGS "${M68K_FIXED_REGS} -mgeneral-regs-only -D_REGLOCK_H")
 
 # TODO: PPC need a check which regs need really to be saved here...
-set_source_files_properties(src/PPC_Translator.cpp PROPERTIES COMPILE_FLAGS 
+set_source_files_properties(src/PPC_Translator.cpp src/PPC_CodeFetch.cpp PROPERTIES COMPILE_FLAGS 
     "-fcall-used-x4 -fcall-used-x5 -fcall-used-x6 -fcall-used-x7 -fcall-used-x8 \
      -fcall-used-x9 -fcall-used-x10 -fcall-used-x11 -ffixed-x12 -ffixed-x18  \
      -ffixed-x19 -ffixed-x20 -ffixed-x21 -ffixed-x22 -ffixed-x23 -ffixed-x24 -ffixed-x25 -ffixed-x26 \

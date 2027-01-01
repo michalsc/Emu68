@@ -56,6 +56,12 @@ extern volatile uint32_t ppc_mmu_switches;      /* shadow space switches by MSR[
 extern volatile uint32_t ppc_mmu_checks;        /* comparisons of the MMU registers */
 extern volatile uint32_t ppc_mmu_changes;       /* ... which found a change and dropped both spaces */
 extern volatile uint32_t ppc_mmu_tlbies;
+extern uint32_t ppc_mmu_isi;                    /* ISI exceptions raised by the main loop */
+/*
+    Set by ppc_mmu_work() when the translation of code may have changed (tlbie, segment register,
+    IBAT, SDR1). The main loop then advances the unit epoch: every unit is verified again.
+*/
+extern uint32_t ppc_code_changed;
 extern uint32_t ppc_mmu_trips;                  /* main loop visits for INT.MMU */
 extern uint64_t ppc_mmu_trip_cycles;     /* PMCCNTR cycles in them (ppc_mmu_work and the switch) */
 extern uint64_t ppc_mmu_switch_cycles; /* PMCCNTR cycles in shadow_switch() alone */

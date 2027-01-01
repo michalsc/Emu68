@@ -32,6 +32,7 @@
 #include "mmu.h"
 #include "devicetree.h"
 #include "globals.h"
+#include <emu68/ppc/PPCCodeFetch.hpp>
 
 namespace Emu68::PPC {
 
@@ -1475,7 +1476,10 @@ static inline int EMIT_Group_31(PPCTranslatorContext *tc, uint32_t opcode)
 
 static inline int EmitINSN(PPCTranslatorContext *tc)
 {
-    uint32_t opcode = cache_read_32_phys(ICACHE, (uint32_t)(uintptr_t)tc->getPC());
+    uint32_t opcode = 0;
+
+    /* Readable: checked by the translation loop before */
+    code_fetch.read((uint32_t)(uintptr_t)tc->getPC(), opcode);
     uint8_t group = opcode >> 26;
     int count = -1;
 
@@ -1643,6 +1647,14 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
         if (out_code - local_translator.tc_CodeStart + exit_words > PPC_MAX_UNIT_WORDS)
             break;
 
+        /* Translated code: a unit stays in its page. Also stops at code which cannot be read */
+        {
+            uint32_t next;
+
+            if (!code_fetch.read((uint32_t)(uintptr_t)in_code, next))
+                break;
+        }
+
         if (local_translator.tc_InsnCount && ((uintptr_t)local_translator.getPC() < (uintptr_t)local_state[local_translator.tc_InsnCount-1].pls_PPCPtr))
         {
             int found = -1;
@@ -1670,10 +1682,14 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
 
         insn_consumed = EmitINSN(&local_translator);
 
-        if (local_translator.getPC() < ppc_low)
-            ppc_low = local_translator.getPC();
-        if (local_translator.getPC() + 4 > ppc_high)
-            ppc_high = local_translator.getPC() + 4;
+        /* The range of the CRC. Code outside the page of translated units is not a part of them */
+        if (code_fetch.contains((uint32_t)(uintptr_t)local_translator.getPC()))
+        {
+            if (local_translator.getPC() < ppc_low)
+                ppc_low = local_translator.getPC();
+            if (local_translator.getPC() + 4 > ppc_high)
+                ppc_high = local_translator.getPC() + 4;
+        }
 
         local_translator.tc_InsnCount += insn_consumed;
         
@@ -2107,13 +2123,14 @@ PPCTranslationUnit *PPC_GetTranslationUnit(uint32_t *ppccodeptr)
     unit->ptu_PPCInsnCnt = insn_count;
     unit->ptu_HostInsnCnt = arm_insn_count;
     
-    unit->ptu_PPCAddress = (uint32_t)(uintptr_t)orig_ppccodeptr;
+    /* Bit 0 of the address in the key: translated code (MSR[IR] = 1) */
+    unit->ptu_PPCAddress = (uint32_t)(uintptr_t)orig_ppccodeptr | code_fetch.keyBit();
     unit->ptu_PPCLow = (uint32_t)(uintptr_t)ppc_low;
     unit->ptu_PPCHigh = (uint32_t)(uintptr_t)ppc_high;
-    unit->ptu_Fingerprint = cache_read_32_phys(ICACHE, unit->ptu_PPCAddress) ^ cache_read_32_phys(ICACHE, unit->ptu_PPCAddress + 4);
+    unit->ptu_Fingerprint = code_fetch.fingerprint((uint32_t)(uintptr_t)orig_ppccodeptr);
     
     asm volatile("mrs %0, CNTPCT_EL0":"=r"(time_start));
-    unit->ptu_CRC32 = CalcCRC32(ppc_low, ppc_high);
+    unit->ptu_CRC32 = code_fetch.crc(unit->ptu_PPCLow, unit->ptu_PPCHigh);
     asm volatile("mrs %0, CNTPCT_EL0":"=r"(time_end));
     unit->ptu_VerifyTime = time_end - time_start;
     #if 0
@@ -2189,9 +2206,19 @@ PPCTranslationUnit *ppcVerifyUnit(PPCTranslationUnit *unit)
     if (unit)
     {
         uint32_t crc = 0;
+        const uint32_t entry = unit->ptu_PPCAddress & ~1U;
+        const bool translated = unit->ptu_PPCAddress & 1;
+
+        /*
+            Read the code as when the unit was made. Translated code that is not there any more
+            (tlbie, segment register, IBAT) fails here, the unit is removed and the main loop
+            raises an ISI when it looks for a new one.
+        */
+        const bool readable = code_fetch.begin(GET_HOST_CTX(), entry, translated) == 0 &&
+                              code_fetch.keyBit() == (translated ? 1U : 0U);
 
         /* Quick path - ROM is always valid as long as we don't use any fancy remapping, at least on Amiga */
-        if (unit->ptu_PPCAddress >= 0xfff00000 && unit->ptu_PPCAddress < 0xffff0000) {
+        if (readable && !translated && unit->ptu_PPCAddress >= 0xfff00000 && unit->ptu_PPCAddress < 0xffff0000) {
             /* Update EPOCH of the unit */
             unit->ptu_Epoch = GET_EPOCH();
 
@@ -2206,12 +2233,12 @@ PPCTranslationUnit *ppcVerifyUnit(PPCTranslationUnit *unit)
             First check fingerprint - if this one changed then there is no need to calculate CRC32
             of the whole block
         */
-        uint32_t fp = cache_read_32_phys(ICACHE, unit->ptu_PPCAddress) ^ cache_read_32_phys(ICACHE, unit->ptu_PPCAddress + 4);
+        uint32_t fp = readable ? code_fetch.fingerprint(entry) : ~unit->ptu_Fingerprint;
 
         /* If FP matches, calculate CRC32 */
         if (fp == unit->ptu_Fingerprint)
         {
-            crc = CalcCRC32((void *)(uintptr_t)unit->ptu_PPCLow, (void*)(uintptr_t)unit->ptu_PPCHigh);
+            crc = code_fetch.crc(unit->ptu_PPCLow, unit->ptu_PPCHigh);
         }
 
         /* In case of FP or CRC mismatch, remove the unit and reclaim memory */

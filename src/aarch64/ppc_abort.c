@@ -71,6 +71,8 @@ volatile uint32_t ppc_mmu_switches;
 volatile uint32_t ppc_mmu_checks;
 volatile uint32_t ppc_mmu_changes;
 volatile uint32_t ppc_mmu_tlbies;
+uint32_t ppc_mmu_isi;               /* PPC core only */
+uint32_t ppc_code_changed;
 uint32_t ppc_mmu_trips;             /* PPC core only, as the two below */
 uint64_t ppc_mmu_trip_cycles;
 uint64_t ppc_mmu_switch_cycles;
@@ -247,8 +249,8 @@ void ppc_shadow_stop(void)
     ppc_shadow_active = 0;
     shadow_deactivate(&ppc_shadow);
     shadow_log_stats(&ppc_shadow);
-    kprintf("[PPC] MMU: %d DSI exceptions, %d space switches, %d register checks (%d changed), %d tlbie\n",
-        ppc_mmu_dsi, ppc_mmu_switches, ppc_mmu_checks, ppc_mmu_changes, ppc_mmu_tlbies);
+    kprintf("[PPC] MMU: %d DSI, %d ISI exceptions, %d space switches, %d register checks (%d changed), %d tlbie\n",
+        ppc_mmu_dsi, ppc_mmu_isi, ppc_mmu_switches, ppc_mmu_checks, ppc_mmu_changes, ppc_mmu_tlbies);
     if (ppc_mmu_switches && ppc_mmu_trips)
         kprintf("[PPC] MMU: %d main loop trips, %d cycles each; %d cycles per space switch\n",
             ppc_mmu_trips, (uint32_t)(ppc_mmu_trip_cycles / ppc_mmu_trips),
@@ -343,32 +345,43 @@ int ppc_mmu_work(void *state)
         STATE32(state, tlbie_ea) = 0;
         drop_tlbie(tlbie);
         ppc_mmu_tlbies++;
+
+        /* The page may hold code. Only translated units are affected, all are verified (phase 6: per page) */
+        ppc_code_changed = 1;
     }
 
     /*
         Lazy comparison, only after SDR1, an SR or a BAT was written: guests reload all SRs and BATs
         at every task switch, mostly with the same values. A changed SR, DBAT or SDR1 drops both
-        translated spaces; IBATs are for the instruction side, not translated yet. A change of
+        translated spaces; a changed SR, IBAT or SDR1 makes all code units verified again. A change of
         MSR[DR]/MSR[PR] alone (every exception and rfi) goes straight to the switch below.
     */
     if (STATE32(state, mmu_regs)) {
         const struct ppc_mmu_regs *mmu = (const struct ppc_mmu_regs *)((uintptr_t)state + ppc_state_offsets.mmu);
         bool changed = mmu->SDR1 != seen_regs.SDR1;
+        bool code = changed;
 
         STATE32(state, mmu_regs) = 0;
         ppc_mmu_checks++;
 
         for (int i = 0; i < 16 && !changed; i++)
             changed = mmu->SR[i] != seen_regs.SR[i];
+        code = code || changed;
+        for (int i = 0; i < 16 && !code; i++)
+            code = mmu->IBAT[i] != seen_regs.IBAT[i];
         for (int i = 0; i < 16 && !changed; i++)
             changed = mmu->DBAT[i] != seen_regs.DBAT[i];
 
+        /* SDR1 and the SRs serve both sides, IBATs only code, DBATs only data */
         if (changed) {
             shadow_flush_space(&ppc_shadow, SHADOW_USER);
             shadow_flush_space(&ppc_shadow, SHADOW_SUPER);
-            snapshot_regs(state);
             ppc_mmu_changes++;
         }
+        if (code)
+            ppc_code_changed = 1;
+        if (changed || code)
+            snapshot_regs(state);
     }
 
     ppc_mmu_sync(state);

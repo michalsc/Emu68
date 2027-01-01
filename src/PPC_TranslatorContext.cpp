@@ -16,6 +16,7 @@
 #include "A64.h"
 #include "support.h"
 #include "tlsf.h"
+#include <emu68/ppc/PPCCodeFetch.hpp>
 
 namespace Emu68::PPC {
 
@@ -180,7 +181,8 @@ void PPCTranslatorContext::emitChainJump(uint32_t *target)
 
     slot->cs_HostEntry = 0;
     slot->cs_Epoch = CHAIN_EPOCH_NONE;
-    slot->cs_PPCAddress = (uint32_t)(uintptr_t)target;
+    /* Bit 0: translated code, as in the unit key. The main loop links only units of the same kind */
+    slot->cs_PPCAddress = (uint32_t)(uintptr_t)target | code_fetch.keyBit();
 
     freeARMRegister(epoch);
     freeARMRegister(interrupts);
@@ -210,11 +212,14 @@ void PPCTranslatorContext::emitIndirectJump()
     uint8_t key = allocARMRegister();
     uint8_t target = allocARMRegister();
 
+    /* Translated code: bit 0 of the address in the key is set, as in the unit key. One instruction more */
+    const bool translated = code_fetch.keyBit() != 0;
+
     emit({
         /* Pending interrupts and epoch, the upper half of the latter is a part of the key */
         ldp64(ctx, tmp, key, __builtin_offsetof(PPCState, INT64)),
         ldr64_offset(ctx, target, __builtin_offsetof(PPCState, JUMP_CACHE)),
-        cbnz_64(tmp, 9),
+        cbnz_64(tmp, translated ? 10 : 9),
 
         /* Get the entry, the index is calculated in the same way as in JumpCache::get() */
         eor_reg(tmp, REG_PC, REG_PC, LSR, EMU68_PPC_JUMP_CACHE_BITS),
@@ -224,6 +229,12 @@ void PPCTranslatorContext::emitIndirectJump()
 
         /* Compare the key, go to the unit if it matches */
         bfi64(key, REG_PC, 0, 32),
+    });
+
+    if (translated)
+        emit(orr64_immed(key, key, 1, 0, 1));
+
+    emit({
         cmp64_reg(tmp, key, LSL, 0),
         b_cc(A64_CC_NE, 2),
         br(target),
