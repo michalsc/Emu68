@@ -32,18 +32,27 @@ static __attribute__((noinline)) uint64_t Load96bitAny(uint32_t exp, uint64_t ma
         return ret | 0x7ff0000000000000ULL | frac;
     }
 
-    /* Load zero, positive or negative */
-    if (unlikely((exp & 0x7fff) == 0 && mant == 0)) {
+    /* Load zero, positive or negative. Without any mantissa bit the exponent does not matter */
+    if (unlikely(mant == 0)) {
         return ret;
     }
 
     e = exp & 0x7fff;
 
-    /* Extended denormal: the scale of exponent 1 without the integer bit. Normalize it */
+    /* Extended denormal: the scale of exponent 1 without the integer bit */
     if (unlikely(e == 0)) {
+        e = 1;
+    }
+
+    /*
+        Denormal or unnormal: the integer bit is clear, but a double has it always set.
+        Normalize the number. Unnormals are used e.g. to convert 64-bit integers: exponent
+        0x403e and the integer as mantissa
+    */
+    if ((int64_t)mant >= 0) {
         int lz = __builtin_clzll(mant);
         mant <<= lz;
-        e = 1 - lz;
+        e -= lz;
     }
 
     // Rescale exponent
@@ -78,10 +87,11 @@ uint64_t Load96bit(uintptr_t __ignore, uintptr_t base)
     const uint32_t e = (exp & 0x7fff) - 0x3fff + 0x3ff;
 
     /*
-        Common case, the value fits a normalized double. This single test rules out zero,
-        denormals, infinity, NaN and everything outside of the double range.
+        Common case, the value fits a normalized double. The first test rules out zero, denormals,
+        infinity, NaN and everything outside of the double range, the second one unnormals, which
+        have the integer bit clear.
     */
-    if (likely(e - 1 < 0x7fe)) {
+    if (likely(e - 1 < 0x7fe && (int64_t)mant < 0)) {
         return ((uint64_t)(exp >> 15) << 63) | ((uint64_t)e << 52) | ((mant >> 11) & 0xfffffffffffffULL);
     }
 
