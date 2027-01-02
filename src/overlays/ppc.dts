@@ -7,7 +7,7 @@
         __overlay__ {
             emu68: emu68 {
                 enable-ppc;
-
+                ppc-pvr = <0>;
                 ppcdiag: diag {
                     // PPC MMU switches, all off by default:
                     // ppc-mmu-records      recovery records in all units
@@ -24,7 +24,7 @@
 
     __overrides__ {
         jit_size = <&emu68>,"ppc-jit-size:0";
-
+        pvr = <&emu68>,"ppc-pvr:0{750=0x00080200,750cx=0x00082202,emu68=0,=0}";
         mmu_records = <&ppcdiag>,"ppc-mmu-records?";
         mmu_chaos = <&ppcdiag>,"ppc-mmu-chaos:0";
         mmu_restart = <&ppcdiag>,"ppc-mmu-restart:0";

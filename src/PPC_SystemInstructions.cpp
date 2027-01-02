@@ -25,6 +25,7 @@ namespace Emu68::PPC {
 
 extern ReturnStack return_stack;
 extern LRUCache cache;
+extern uint32_t ppc_pvr;
 
 namespace Emit {
 
@@ -729,8 +730,8 @@ int mfspr(PPCTranslatorContext *tc, uint32_t opcode)
                 break;
             case 287:   /* PVR */
                 tc->emit({
-                    mov_immed_u16(reg_rd, (EMU68_VERSION_MAJOR << 8) | EMU68_VERSION_MINOR, 0),
-                    movk_immed_u16(reg_rd, 0xee68, 1)
+                    mov_immed_u16(reg_rd, Emu68::PPC::ppc_pvr & 0xffff, 0),
+                    movk_immed_u16(reg_rd, Emu68::PPC::ppc_pvr >> 16, 1)
                 });
                 break;
             case 920:   /* JIT_CONTROL */

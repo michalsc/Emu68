@@ -112,6 +112,7 @@ namespace Emu68::PPC {
 
 LRUCache __used__ cache __attribute__((aligned(64)));
 JumpCache jump_cache;
+uint32_t ppc_pvr;
 
 __attribute__((aligned(4096))) uint8_t ppc_tmp_stack[65536];
 __attribute__((aligned(4096))) uint8_t ppc_vectors[PPC_VECTOR_SIZE];    /* PPCFirmware.hpp */
@@ -611,7 +612,11 @@ extern "C" void InitPPC()
 
     ppc_jit_base = (uintptr_t)globals.ppc_jit_virt_base;
     ppc_jit_size = (uintptr_t)dt_get_property_value_u32(dt_find_node("/emu68"), "ppc-jit-size", 0, FALSE) << 20;
-
+    Emu68::PPC::ppc_pvr = dt_get_property_value_u32(dt_find_node("/emu68"), "ppc-pvr", 0, FALSE);
+    if (Emu68::PPC::ppc_pvr == 0) {
+        Emu68::PPC::ppc_pvr = 0xee680000 | (EMU68_VERSION_MAJOR << 8) | EMU68_VERSION_MINOR;
+    }
+    kprintf("[PPC] PVR set to 0x%08x\n", Emu68::PPC::ppc_pvr);
     /* Debug: recovery records in all units, see emu68/ppc/ppc_record.h */
     if (dt_find_property(dt_find_node("/emu68/diag"), "ppc-mmu-records")) {
         ppc_records_enabled = 1;
