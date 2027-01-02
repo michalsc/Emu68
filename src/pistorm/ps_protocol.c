@@ -2419,7 +2419,7 @@ void ps_housekeeper()
             // Update IPL if and only if two subsequent IPL reads are the same.
             if ((pin & 7) == (pin_prev & 7))
             {
-                ps_publish_ipl(__m68k_state, ~pin & 7);
+                ps_publish_ipl_filtered(__m68k_state, ~pin & 7);
             }
 
             pin_prev = pin;
