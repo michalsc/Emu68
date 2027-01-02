@@ -348,6 +348,11 @@ static enum LogoTheme g_logo_theme = GRAY;
 static uint32_t g_text_x = 0;
 static uint32_t g_text_y = 0;
 
+static uint16_t g_bg_color = 0;
+
+/* Log on the screen (dtoverlay=logger,screen), turned off in src/boards/emu68rom.c */
+void (*putc_screen)(char c) = NULL;
+
 static uint16_t bcm2712_map_color(uint8_t gray) {
     int r = gray, g = gray, b = gray;
     if (g_logo_theme == BLACK) {
@@ -404,6 +409,30 @@ static void bcm2712_fb_putc(void *unused, char ch) {
         pos += pitch / 2u;
     }
     g_text_x++;
+}
+
+static void bcm2712_logger_putc(char c) {
+    if ((uint8_t)c >= 32u) {
+        /* No room for a glyph on this line: drop it, the next one starts at the left edge again */
+        if (4u + g_text_x * 8u + 8u > fb_width) return;
+
+        /* Below the last line: move the picture up by four lines of text */
+        if (g_text_y * 16u + 5u + 16u > fb_height) {
+            const uint32_t scroll = 64u;
+            const uint32_t step = scroll * pitch / 8u;
+            const uint32_t total = fb_height * pitch / 8u;
+            const uint64_t bg = g_bg_color * 0x0001000100010001ULL;
+            uint64_t *fb = (uint64_t *)framebuffer;
+
+            /* The framebuffer is mapped uncached, hence 64 bits at once */
+            for (uint32_t i = 0; i < total - step; i++) fb[i] = fb[i + step];
+            for (uint32_t i = total - step; i < total; i++) fb[i] = bg;
+
+            g_text_y -= scroll / 16u;
+        }
+    }
+
+    bcm2712_fb_putc(NULL, c);
 }
 
 static struct EmuLogo *bcm2712_rle_decode(uint8_t *logo_rle, uint32_t length) {
@@ -519,6 +548,7 @@ static void bcm2712_display_logo(void) {
 
     /* Clear entire screen to background color from top-left pixel of logo */
     uint16_t bg = LE16(bcm2712_map_color(emu68logo->el_Data[0]));
+    g_bg_color = bg;
     for (uint32_t y = 0; y < sz.height; y++) {
         uint16_t *row = (uint16_t *)((uintptr_t)framebuffer + y * pitch);
         for (uint32_t x = 0; x < sz.width; x++) row[x] = bg;
@@ -1403,6 +1433,11 @@ void platform_init(void) {
 void platform_post_init(void) {
     wr32le(BCM2712_TELEMETRY_VA + 0x04u, 2u);
     bcm2712_display_logo();
+
+    if (framebuffer && pitch && dt_find_property(dt_find_node("/emu68/diag"), "log-to-screen")) {
+        putc_screen = bcm2712_logger_putc;
+    }
+
 #ifdef PISTORM
     uint16_t gw_sig = bcm2712_get_gateware_sig();
     kprintf("[PI5] Pulsing Amiga /RESET (%s)...\n",
