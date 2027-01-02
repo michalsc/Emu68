@@ -2316,12 +2316,23 @@ static uint32_t EMIT_ROL(struct TranslatorContext *ctx, uint16_t opcode)
             EMIT(ctx, ror(reg, reg, shift));
             break;
         case 2:
-            EMIT(ctx, 
-                mov_reg(tmp, reg),
-                bfi(tmp, reg, 16, 16),
-                ror(tmp, tmp, shift),
-                bfi(reg, tmp, 0, 16)
-            );
+            /* Rotation by 8 in any direction swaps both bytes of the word */
+            if (shift == 8 || shift == 24)
+            {
+                EMIT(ctx,
+                    rev16(tmp, reg),
+                    bfi(reg, tmp, 0, 16)
+                );
+            }
+            else
+            {
+                EMIT(ctx,
+                    mov_reg(tmp, reg),
+                    bfi(tmp, reg, 16, 16),
+                    ror(tmp, tmp, shift),
+                    bfi(reg, tmp, 0, 16)
+                );
+            }
             break;
         case 1:
             EMIT(ctx, 
