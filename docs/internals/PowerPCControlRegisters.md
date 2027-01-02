@@ -128,7 +128,7 @@ Writing the register does not order it after earlier stores. If the M68k shall s
         mtspr   921, r3
 ```
 
-In the opposite direction, the M68k writes ``1`` to bit 31 of its ``JITCTRL2``. The PowerPC takes it as external interrupt (vector ``0x500``) as soon as ``MSR[EE]`` is set. The request is cleared by Emu68 when the interrupt is delivered.
+In the opposite direction, the M68k writes ``1`` to bit 31 of its ``JITCTRL2``. The PowerPC takes it as external interrupt (vector ``0x500``) as soon as ``MSR[EE]`` is set. The request is cleared by Emu68 when the interrupt is delivered. The same vector is used for interrupts of the Amiga, if the M68k has passed them to the PowerPC with ``JC2_DISOWN_IPL``. These stay pending until they are acknowledged in ``INTREQ``.
 
 ## BASE - Kernel base
 

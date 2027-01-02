@@ -32,6 +32,8 @@
 #define JC2_CHIP_SLOWDOWN_RATIO_MASK    0x07
 #define JC2B_BLITWAIT                   11
 #define JC2F_BLITWAIT                   (1 << JC2B_BLITWAIT)
+#define JC2B_DISOWN_IPL                 28
+#define JC2F_DISOWN_IPL                 (1 << JC2B_DISOWN_IPL)
 #define JC2B_INT_FROM_ARM               29
 #define JC2F_INT_FROM_ARM               (1 << JC2B_INT_FROM_ARM)
 #define JC2B_INT_FROM_PPC               30

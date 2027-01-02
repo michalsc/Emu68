@@ -139,6 +139,7 @@ Second control register influencing behavior of Emu68. Default value on startup 
 | ``JC2_CCR_SCAN_DEPTH``      | 3      | 5          | Controls forward scan depth of CCR optimizer         |
 | ``JC2_CHIP_SLOWDOWN_RATIO`` | 8      | 3          | Controls amount of slowdown running from CHIP memory |
 | ``JC2_BLITWAIT``            | 11     | 1          | Automatically wait for blitter to finish             |
+| ``JC2_DISOWN_IPL``          | 28     | 1          | Amiga interrupts go to PowerPC instead of M68k       |
 | ``JC2_INT_FROM_ARM``        | 29     | 1          | Interrupt from ARM pending, write 1 to clear         |
 | ``JC2_INT_FROM_PPC``        | 30     | 1          | Interrupt from PowerPC pending, write 1 to clear     |
 | ``JC2_CAUSE_PPCINT``        | 31     | 1          | Request an interrupt on PowerPC                      |
@@ -171,6 +172,14 @@ When ``JC2_CHIP_SLOWDOWN`` is enabled, controls the ratio of instructions that a
 ### JC2_BLITWAIT
 
 If this bit is set, Emu68 monitors writes by the CPU to blitter registers, and ensures the blitter is not active before proceeding. This will fix issues caused by missing blitter waits in software that was written to expect A500 speed when executing code from CHIP or SLOW memory. Blitter heavy code will be slowed down a bit by this setting.
+
+### JC2_DISOWN_IPL
+
+If this bit is set, the M68k does not see interrupts of the Amiga any more. The PowerPC takes them as external interrupt (vector ``0x500``) instead, as long as the Amiga requests an interrupt and ``MSR[EE]`` is set. The request is a level: Emu68 does not clear it, the interrupt is taken again until the PowerPC has acknowledged it in ``INTREQ``. The source has to be found with ``INTREQR`` and ``INTENAR``, the interrupt level is not reported.
+
+The request follows the interrupt lines with a short delay. Reading ``INTREQR`` back after the acknowledge makes sure that the write has reached Paula, but the PowerPC may still get an interrupt without any source, which should be ignored.
+
+The bit has no effect until the PowerPC is running, and is cleared when the Amiga is reset. Interrupts from ARM and PowerPC are still reported to the M68k.
 
 ### JC2_INT_FROM_ARM
 
