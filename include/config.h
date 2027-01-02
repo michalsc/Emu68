@@ -80,7 +80,15 @@
 
 #ifdef PISTORM_CLASSIC
 
-/* Delays after an access to addresses from 0xa00000 on and to CIA, in ticks of the ARM counter */
+#define PISTORM_BITBANG_DELAY   21
+#define PISTORM_CHIPSET_DELAY   12
+#define PISTORM_CIA_DELAY       0
+#define PISTORM_WRITE_BUFFER    0
+#define PISTORM_WRITE_BUFFER_SIZE 32
+
+#elif defined(PISTORM)
+
+#define PISTORM_BITBANG_DELAY   59
 #define PISTORM_CHIPSET_DELAY   12
 #define PISTORM_CIA_DELAY       0
 #define PISTORM_WRITE_BUFFER    0
