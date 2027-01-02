@@ -32,6 +32,7 @@
 
 extern volatile unsigned int* gpio;
 
+extern void flush_async_log();
 extern void put_char(uint8_t c);
 extern int vkprintf_pc(void (*putc_func)(void*, const char), void* userdata, const char* fmt, va_list ap);
 extern void* tlsf;
@@ -57,10 +58,11 @@ static inline uint32_t le32(uint32_t x)
 
 #define SET_GPIO(g)     *(gpio + 7) = le32((1 << g))
 #define RESET_GPIO(g)   *(gpio + 10) = le32((1 << g))
-#define GET_GPIO(g)     le32(*(gpio + 13) & (1 << g))
+#define GET_GPIO(g)     (le32(*(gpio + 13)) & (1 << g))
 #define PF(f, i)        ((f) << (((i) % 10) * 3)) // Pin function
 #define GO(i)           PF(1, (i)) // GPIO output
 #define GI(i)           PF(0, (i)) // GPIO input
+#define GM(i)           PF(7, (i)) // Mask of the pin function field
 
 
 //-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-
@@ -138,6 +140,10 @@ struct UhostData {
     int             silent;
 };
 static struct UhostData g_uhost_data;
+
+// State of GPIO 20-29 before the JTAG access, restored on shutdown
+static uint32_t g_saved_gpfsel2;
+static uint32_t g_saved_tdi;
 
 // Tracks max memory allocated by libxsvf for debugging.
 static int g_realloc_max_size[LIBXSVF_MEM_NUM];
@@ -415,23 +421,55 @@ static int hSetup(struct libxsvf_host* h)
         screenPrintf("[libxsvf] setup\n");
     }
 
-    *(gpio + 2) = le32(GI(PINTDO) | GO(PINTMS) | GO(PINTCK) | GO(PINTDI)); // GPIO 20-29
+    /*
+        The serial console shares GPIO26 with TCK, and the asynchronous logger writes to it from
+        another core. Let it send everything first. The queue gets empty before the last byte is
+        sent, so wait a little longer (one byte takes about 12 us).
+    */
+    flush_async_log();
+    platformUdelayUs(200);
+
+    /*
+        GPFSEL2 covers GPIO 20-29. Besides JTAG there are data lines of the PiStorm, the serial
+        console (GPIO26 and 27, shared with TCK and TDI) and MDIO of the Pi4 (GPIO28 and 29).
+        Change the JTAG pins only and remember what was there before.
+    */
+    g_saved_gpfsel2 = le32(*(gpio + 2));
+    g_saved_tdi = GET_GPIO(PINTDI);
+
+    /* Set the idle levels first, so that no clock edge appears when the pins become outputs */
+    SET_GPIO(PINTMS);
+    SET_GPIO(PINTCK);
+
+    uint32_t fsel = g_saved_gpfsel2 & ~(GM(PINTDO) | GM(PINTMS) | GM(PINTCK) | GM(PINTDI));
+    fsel |= GI(PINTDO) | GO(PINTMS) | GO(PINTCK) | GO(PINTDI);
+    *(gpio + 2) = le32(fsel);
     return 0;
 }
 
 /**
- * @brief Shuts down the JTAG hardware, setting pins to input.
+ * @brief Puts the TAP into reset and gives the GPIO pins back in the state found by hSetup.
  */
 static int hShutdown(struct libxsvf_host* h)
 {
-    (void)h;
     if (g_uhost_data.verbose) {
         screenPrintf("[libxsvf] shutdown\n");
     }
-    *(gpio + 2) = le32(GI(PINTDO) | GI(PINTMS) | GI(PINTCK) | GI(PINTDI)); // GPIO 20-29
-    //platformUdelayUs(500000);
-    //platformUdelayUs(500000);
-    //platformUdelayUs(500000);
+
+    /*
+        Leave the TAP in Test-Logic-Reset. Start from INIT, since the real state is not known
+        after an error. TMS and TCK stay high afterwards, high is also the idle level of TXD.
+    */
+    h->tap_state = LIBXSVF_TAP_INIT;
+    libxsvf_tap_walk(h, LIBXSVF_TAP_RESET);
+
+    if (g_saved_tdi) {
+        SET_GPIO(PINTDI);
+    } else {
+        RESET_GPIO(PINTDI);
+    }
+
+    *(gpio + 2) = le32(g_saved_gpfsel2);
     return 0;
 }
 
@@ -739,6 +777,14 @@ int ps_cpld_reset_isc(int verbose)
 
     g_libxsvf_host.tap_state = LIBXSVF_TAP_INIT;
 
+    if (libxsvf_svf(&g_libxsvf_host) < 0) {
+        return_code = -1;
+    }
+
+    if (g_libxsvf_host.shutdown) {
+        g_libxsvf_host.shutdown(&g_libxsvf_host);
+    }
+
     return return_code;
 }
 
@@ -853,7 +899,6 @@ int ps_cpld_load(const uint8_t* data, int data_length, int play_mode, int verbos
 
     if (return_code != 0 && !g_uhost_data.silent) {
         printFailureMessage();
-        ps_cpld_reset_isc(0);
     }
 
     if (g_uhost_data.verbose) {
@@ -874,5 +919,13 @@ int ps_cpld_load(const uint8_t* data, int data_length, int play_mode, int verbos
         g_libxsvf_host.shutdown(&g_libxsvf_host);
     }
 
-    return (return_code == 0) ? (int)g_uhost_data.jtag_usercode : -1;
+    if (return_code != 0) {
+        /* A failed programming may leave the CPLD in ISC mode. Has its own setup and shutdown */
+        if (play_mode != 0) {
+            ps_cpld_reset_isc(0);
+        }
+        return -1;
+    }
+
+    return (int)g_uhost_data.jtag_usercode;
 }
