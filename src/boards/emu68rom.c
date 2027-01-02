@@ -285,6 +285,11 @@ static void map(struct ExpansionBoard *board)
         }
     }
 
+#ifdef PISTORM_ANY_MODEL
+    extern void (*putc_screen)(char c);
+    putc_screen = NULL;
+#endif
+
     clear_entire_dcache();
     __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
 }

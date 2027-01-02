@@ -220,7 +220,7 @@ void put_char(uint8_t c)
         if (c >= 32 && ((text_y * 16 + 5 + 16) > fb_height || (4 + text_x * 8 + 8) > fb_width))
             return;
 
-        uint16_t *pos_in_image = (uint16_t*)((uintptr_t)framebuffer + (text_y * 16 + 5)* pitch);
+        uint16_t *pos_in_image = (uint16_t*)((uintptr_t)framebuffer + (text_y * 16 + 5) * pitch);
         pos_in_image += 4 + text_x * 8;
 
         if (c == 10) {
@@ -268,6 +268,32 @@ static void puts(const char *c)
         }
     }
 }
+
+uint16_t bg_color;
+
+void logger_putc(char c)
+{
+    if (c >= 32 && (text_y * 16 + 5 + 16) > fb_height) {
+        uint16_t *fb = (uint16_t *)framebuffer;
+        uint64_t src; uint64_t dst;
+
+        dst = 0;
+        src = 64 * fb_width;
+
+        for (uint64_t i = 0; i < fb_width * (fb_height - 64); i++) {
+            fb[dst++] = fb[src++];
+        }
+        
+        for (uint64_t i = 0; i < fb_width * 64; i++) {
+            fb[dst++] = bg_color;
+        }
+
+        text_y -= 4;
+    }
+    __putc(NULL, c);
+}
+
+void (*putc_screen)(char c) = NULL;
 
 /* Height of an RLE logo, read from its header: width and height are 7-bit varints (bit 7 = more), as in rle_decode() */
 static uint32_t rle_logo_height(const uint8_t *logo_rle)
@@ -419,6 +445,7 @@ void display_logo()
     {
         uint8_t gray = data[0];
         uint16_t color = map_color(gray);
+        bg_color = LE16(color);
 
         for (int i=0; i < sz.width * sz.height; i++)
             fb[i] = LE16(color);
@@ -509,6 +536,11 @@ void platform_post_init()
     }
 
     display_logo();
+
+    if (dt_find_property(dt_find_node("/emu68/diag"), "log-to-screen"))
+    {
+        putc_screen = logger_putc;
+    }
 
 #ifdef PISTORM_ANY_MODEL
 

@@ -280,6 +280,10 @@ static inline uint32_t get_core_id(void)
         return mpidr & 0xff;
 }
 
+#ifdef PISTORM_ANY_MODEL
+extern void (*putc_screen)(char c);
+#endif
+
 void putc_proxy(putc_func putc_f, void *putc_data, char c)
 {
     static bool need_timestamp = true;
@@ -291,6 +295,12 @@ void putc_proxy(putc_func putc_f, void *putc_data, char c)
         kprintf_pc(putc_f, putc_data, "[%d:%04d.%06d] ", get_core_id(), ts.sec, ts.usec);
     }
 
+#ifdef PISTORM_ANY_MODEL
+    if (putc_screen) {
+        putc_screen(c);
+    }
+#endif
+    
     putc_f(putc_data, c);
 
     if (c == '\n') {

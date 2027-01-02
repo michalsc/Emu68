@@ -19,5 +19,6 @@
         fast = <&diag>,"fast-serial?";
         async = <&diag>,"async-log?";
         disable = <&diag>,"disable-serial?";
+        screen = <&diag>,"log-to-screen?";
     };
 };
