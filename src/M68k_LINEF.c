@@ -136,65 +136,6 @@ double const __attribute__((used)) FPUConstants[128] = {
     [C_LG7] =       1.479819860511658591e-01,
 };
 
-double PackedToDouble(packed_t value)
-{
-    double ret = 0.0;
-    int exp = 0;
-    uint64_t integer = 0;
-
-    /* Packed infinities and NaNs have the same representation as extended ones. */
-    if ((value.c[0] & 0x7f) == 0x7f && value.c[1] == 0xff)
-    {
-        union {
-            uint64_t u64;
-            double d;
-        } u;
-
-        u.u64 = Load96bit(0, (uintptr_t)&value);
-        return u.d;
-    }
-
-    for (int i=4; i < 12; i++)
-    {
-        integer = integer * 10 + (value.c[i] >> 4);
-        integer = integer * 10 + (value.c[i] & 0x0f);
-    }
-
-    exp = 100 * (value.c[0] & 0x0f) + 10 * (value.c[1] >> 4) + (value.c[1] & 0x0f);
-
-    /* Keep integral packed values exact until the conversion to double.
-       For instance, rounding 1.15 before scaling by 100 makes FINTRZ return 114. */
-    if (!(value.c[0] & 0x40) && exp > 0 && exp <= 16)
-    {
-        uint64_t digits = (value.c[3] & 0x0f) * 10000000000000000ULL + integer;
-        uint64_t scale = 1;
-
-        for (int i = exp; i < 16; i++)
-            scale *= 10;
-
-        if (digits && digits % scale == 0)
-        {
-            int64_t n = digits / scale;
-            return (double)((value.c[0] & 0x80) ? -n : n);
-        }
-    }
-
-    ret = (double)(value.c[3] & 0x0f) + (double)integer / 1e16;
-
-    if (value.c[0] & 0x80)
-        ret = -ret;
-    if (value.c[0] & 0x40)
-        exp = -exp;
-
-    /* Zero stays zero. With a large exponent it would be multiplied by infinity */
-    if (ret == 0.0)
-        return ret;
-
-    ret = ret * exp10(exp);
-
-    return ret;
-}
-
 /*
     FREM and FMOD: remainder of dst / src with quotient rounded to the nearest integer or towards zero,
     respectively. The quotient is returned in the format of FPSR quotient byte: sign in bit 7 and seven
@@ -243,10 +184,10 @@ double FPU_FSCALE(double value, double scale)
 }
 
 /*
-    Large integers for the conversion of double to packed decimal, least significant word first. The largest one
-    is ten times 2^1074, the scale of the smallest double.
+    Large integers for the conversions between double and packed decimal, least significant word first. The largest
+    one is twice 10^341 (PackedToDouble below 10^-341 gives zero or the smallest double without them), 1134 bits.
 */
-#define BIG_WORDS   36
+#define BIG_WORDS   40
 
 struct BigInt {
     int32_t     len;
@@ -316,6 +257,167 @@ static void Big_Sub(struct BigInt *a, const struct BigInt *b)
     }
     while (a->len > 0 && a->word[a->len - 1] == 0)
         a->len--;
+}
+
+static int Big_Bits(const struct BigInt *v)
+{
+    return v->len ? 32 * (v->len - 1) + 32 - __builtin_clz(v->word[v->len - 1]) : 0;
+}
+
+/* Result of an overflow in the rounding mode of FPCR: infinity, or the largest double towards zero */
+static uint64_t Packed_Overflow(int negative, int mode)
+{
+    int inf = mode == 0 || (mode == 1 && !negative) || (mode == 2 && negative);
+
+    return ((uint64_t)negative << 63) | (inf ? 0x7ff0000000000000ULL : 0x7fefffffffffffffULL);
+}
+
+/*
+    Convert from packed decimal. The value d * 10^t is divided exactly into 64 bits and a remainder, and rounded
+    once, according to the rounding mode of FPCR. Multiplying the digits by a power of ten rounds two or three times
+    and can be some units in the last place off.
+*/
+double PackedToDouble(packed_t value)
+{
+    union {
+        uint64_t u64;
+        double d;
+    } u;
+    struct BigInt num, den, den2;
+    uint64_t fpcr;
+    uint64_t digits = value.c[3] & 0x0f;
+    uint64_t q = 0;
+    int negative = value.c[0] >> 7;
+    int exp;
+    int e;
+    int mode;
+
+    /* Packed infinities and NaNs have the same representation as extended ones. */
+    if ((value.c[0] & 0x7f) == 0x7f && value.c[1] == 0xff)
+    {
+        u.u64 = Load96bit(0, (uintptr_t)&value);
+        return u.d;
+    }
+
+    for (int i=4; i < 12; i++)
+    {
+        digits = digits * 10 + (value.c[i] >> 4);
+        digits = digits * 10 + (value.c[i] & 0x0f);
+    }
+
+    exp = 100 * (value.c[0] & 0x0f) + 10 * (value.c[1] >> 4) + (value.c[1] & 0x0f);
+    if (value.c[0] & 0x40)
+        exp = -exp;
+
+    /* Zero stays zero, whatever the exponent */
+    if (digits == 0)
+    {
+        u.u64 = (uint64_t)negative << 63;
+        return u.d;
+    }
+
+    __asm__ volatile("mrs %0, FPCR":"=r"(fpcr));
+    mode = (fpcr >> 22) & 3;
+
+    /* The value is digits * 10^exp, with digits below 10^17 */
+    exp -= 16;
+
+    /* From 10^309 on, every value overflows */
+    if (exp > 308)
+    {
+        u.u64 = Packed_Overflow(negative, mode);
+        return u.d;
+    }
+
+    /* Below 2^-1076, a quarter of the smallest double: zero, or the smallest double when rounding away from zero */
+    if (exp < -341)
+    {
+        u.u64 = ((uint64_t)negative << 63) | ((mode == 1 && !negative) || (mode == 2 && negative));
+        return u.d;
+    }
+
+    /* 2^e <= value < 2^(e+2) */
+    Big_Set(&num, digits, 0);
+    Big_MulPow10(&num, exp > 0 ? exp : 0);
+    Big_Set(&den, 1, 0);
+    Big_MulPow10(&den, exp < 0 ? -exp : 0);
+    e = Big_Bits(&num) - Big_Bits(&den) - 1;
+
+    /* num / den = value * 2^-e, from 1 up to 4; then from 1 up to 2 */
+    Big_Set(&num, digits, e < 0 ? -e : 0);
+    Big_MulPow10(&num, exp > 0 ? exp : 0);
+    Big_Set(&den, 1, e > 0 ? e : 0);
+    Big_MulPow10(&den, exp < 0 ? -exp : 0);
+    den2 = den;
+    Big_Mul(&den2, 2);
+    if (Big_Cmp(&num, &den2) >= 0)
+    {
+        den = den2;
+        e++;
+    }
+
+    /* 64 bits of the quotient, the first one is set. The rest stays in num */
+    for (int i=0; i < 64; i++)
+    {
+        q <<= 1;
+        if (Big_Cmp(&num, &den) >= 0)
+        {
+            Big_Sub(&num, &den);
+            q |= 1;
+        }
+        Big_Mul(&num, 2);
+    }
+
+    if (e > 1023)
+    {
+        u.u64 = Packed_Overflow(negative, mode);
+        return u.d;
+    }
+
+    /* 53 bits stay, fewer for a denormal */
+    int drop = 11;
+    if (e < -1022)
+        drop += -1022 - e;
+
+    uint64_t mant = 0;
+    int half = 0;
+    int more = num.len != 0;
+
+    if (drop > 64)
+        more = 1;
+    else if (drop == 64)
+    {
+        half = q >> 63;
+        more |= (q << 1) != 0;
+    }
+    else
+    {
+        mant = q >> drop;
+        half = (q >> (drop - 1)) & 1;
+        more |= (q & ((1ULL << (drop - 1)) - 1)) != 0;
+    }
+
+    switch (mode)
+    {
+        case 0:
+            mant += half && (more || (mant & 1));
+            break;
+        case 1:
+            mant += !negative && (half || more);
+            break;
+        case 2:
+            mant += negative && (half || more);
+            break;
+    }
+
+    /* The hidden bit adds one to the exponent field; a carry out of the mantissa goes into it too */
+    u.u64 = e >= -1022 ? ((uint64_t)(e + 1022) << 52) + mant : mant;
+    if (u.u64 >= 0x7ff0000000000000ULL)
+        u.u64 = Packed_Overflow(negative, mode);
+
+    u.u64 |= (uint64_t)negative << 63;
+
+    return u.d;
 }
 
 /*
