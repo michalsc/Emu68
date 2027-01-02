@@ -86,6 +86,7 @@ struct M68KState
             uint8_t IPL;
             uint8_t RESET;
             uint8_t PPC;
+            uint8_t NMI;    /* IPL has changed to 7, latched until the m68k takes the interrupt */
         } INTF;
         uint64_t INT64;
     } __attribute__((aligned(8)));
@@ -99,6 +100,9 @@ struct M68KState
     uint32_t JIT_SOFTFLUSH_THRESH;
     uint32_t JIT_CONTROL;
     uint32_t JIT_CONTROL2;
+
+    /* PiStorm classic: last level read by the m68k core, 0 once the Amiga requests nothing */
+    volatile uint8_t IPL_LAST;
 
     volatile uint8_t * PPC_EE_FLAG;
     volatile uint8_t * PPC_IPL_FLAG;    /* INT.IPL of the PPC, NULL until the PPC runs. See ps_ipl.h */

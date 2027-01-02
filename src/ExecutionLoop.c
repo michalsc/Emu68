@@ -452,80 +452,115 @@ static inline int GetRequestedIRQ(struct M68KState *ctx)
     int level = 0;
 
     /* Find out requested IPL level based on ARM state and real IPL line */
+
+    /* Assert one of external interrupts if ARM or PPC flag was active */
+    if (ctx->INTF.ARM)
+    {
+        level = 6;
+    }
+    else if (ctx->INTF.PPC)
+    {
+#ifdef PISTORM_ANY_MODEL
+        /*
+            PPC requests are shown to exec as PORTS (INTREQR bit 3, vectors.c), so
+            level 2 is raised only while INTEN and PORTS are enabled, as the chipset
+            would. The request stays latched in INTF.PPC and is delivered after
+            Enable(). The flag is set by the PPC core, so the gate is checked here
+            rather than when it is set.
+        */
+        if ((INT_shadow.INTENA & 0x4008) == 0x4008)
+            level = 2;
+#else
+        level = 2;
+#endif
+    }
+
+    /* Now, if Higher-level interrupt was coming from Paula, report it */
+#if defined(PISTORM)
+    /* On PiStorm32 IPL level is obtained by second CPU core from the GPIO directly */
+    if (ctx->INTF.IPL > level)
+    {
+        level = ctx->INTF.IPL;
+    }
+#else
+    /* On classic pistorm we need to obtain IPL from PiStorm status register */
+    if (ctx->INTF.IPL)
+    {
+        int ipl_level;
+
+#ifdef PISTORM_CLASSIC
+        /*
+            The status register read is a bus access. With the PPC enabled, serialise
+            it with the PPC core first (ps_bus), then with the write buffer core
+            (bus_lock). This order matters: the PPC core waits for the write buffer
+            to drain while holding ps_bus, so bus_lock must never be held while
+            waiting for ps_bus.
+        */
+        if (unlikely(globals.ppc_enable))
+            ps_bus_lock();
+#endif
+#if PISTORM_WRITE_BUFFER
+        while(__atomic_test_and_set(&bus_lock, __ATOMIC_ACQUIRE)) { __asm__ volatile("yield"); }
+#endif
+
+        ipl_level = GetIPLLevel();
+
+        /* The housekeeper does not know the level here, the change to 7 is found by this core */
+        if (ipl_level == 7 && ctx->IPL_LAST != 7)
+            ctx->INTF.NMI = 1;
+        /* 0 is no stable level or no request, the latter is noticed by the housekeeper */
+        if (ipl_level != 0)
+            ctx->IPL_LAST = ipl_level;
+
+#if PISTORM_WRITE_BUFFER
+        __atomic_clear(&bus_lock, __ATOMIC_RELEASE);
+#endif
+#ifdef PISTORM_CLASSIC
+        if (unlikely(globals.ppc_enable))
+            ps_bus_unlock();
+#endif
+
+        /* Obtained IPL level higher than until now detected? */
+        if (ipl_level > level)
+        {
+            level = ipl_level;
+        }
+    }           
+#endif
+
+    return level;
+}
+
+/*
+    Level of the interrupt to be taken now with given mask, 0 if there is none. Levels 1 to 6 are
+    taken as long as they are higher than the mask. Level 7 is not maskable, but sensitive to the
+    transition, otherwise the handler would be entered again and again until the stack overflows. It
+    is taken when the level changes to 7, and when it is still there as the mask drops below 7.
+*/
+static inline int GetPendingIRQ(struct M68KState *ctx, int mask)
+{
+    int level = GetRequestedIRQ(ctx);
+
+    /* SError of ARM is reported once, too */
     if (ctx->INTF.ARM_err)
     {
-        level = 7;
         ctx->INTF.ARM_err = 0;
+        level = 7;
     }
-    else
+    else if (!ctx->INTF.NMI && level <= mask)
     {
-        /* Assert one of external interrupts if ARM or PPC flag was active */
-        if (ctx->INTF.ARM)
-        {
-            level = 6;
-        }
-        else if (ctx->INTF.PPC)
-        {
-#ifdef PISTORM_ANY_MODEL
-            /*
-                PPC requests are shown to exec as PORTS (INTREQR bit 3, vectors.c), so
-                level 2 is raised only while INTEN and PORTS are enabled, as the chipset
-                would. The request stays latched in INTF.PPC and is delivered after
-                Enable(). The flag is set by the PPC core, so the gate is checked here
-                rather than when it is set.
-            */
-            if ((INT_shadow.INTENA & 0x4008) == 0x4008)
-                level = 2;
-#else
-            level = 2;
-#endif
-        }
+        return 0;
+    }
 
-        /* Now, if Higher-level interrupt was coming from Paula, report it */
-#if defined(PISTORM)
-        /* On PiStorm32 IPL level is obtained by second CPU core from the GPIO directly */
-        if (ctx->INTF.IPL > level)
-        {
-            level = ctx->INTF.IPL;
-        }
-#else
-        /* On classic pistorm we need to obtain IPL from PiStorm status register */
-        if (ctx->INTF.IPL)
-        {
-            int ipl_level;
-
-#ifdef PISTORM_CLASSIC
-            /*
-                The status register read is a bus access. With the PPC enabled, serialise
-                it with the PPC core first (ps_bus), then with the write buffer core
-                (bus_lock). This order matters: the PPC core waits for the write buffer
-                to drain while holding ps_bus, so bus_lock must never be held while
-                waiting for ps_bus.
-            */
-            if (unlikely(globals.ppc_enable))
-                ps_bus_lock();
-#endif
-#if PISTORM_WRITE_BUFFER
-            while(__atomic_test_and_set(&bus_lock, __ATOMIC_ACQUIRE)) { __asm__ volatile("yield"); }
-#endif
-
-            ipl_level = GetIPLLevel();
-
-#if PISTORM_WRITE_BUFFER
-            __atomic_clear(&bus_lock, __ATOMIC_RELEASE);
-#endif
-#ifdef PISTORM_CLASSIC
-            if (unlikely(globals.ppc_enable))
-                ps_bus_unlock();
-#endif
-
-            /* Obtained IPL level higher than until now detected? */
-            if (ipl_level > level)
-            {
-                level = ipl_level;
-            }
-        }           
-#endif
+    if (ctx->INTF.NMI || level == 7)
+    {
+        /*
+            The housekeeper sets the flag first and the level afterwards. If the level was seen, the
+            flag belongs to the same request and must not cause a second interrupt.
+        */
+        __asm__ volatile("dmb ish":::"memory");
+        ctx->INTF.NMI = 0;
+        level = 7;
     }
 
     return level;
@@ -547,15 +582,15 @@ void ProcessIRQ(struct M68KState *ctx)
     }
 #endif
 
-    level = GetRequestedIRQ(ctx);
-
     /* Get SR and test the IPL mask value */
     SR = getSR();
 
     int IPL_mask = (SR & SR_IPL) >> SRB_IPL;
 
+    level = GetPendingIRQ(ctx, IPL_mask);
+
     /* Any unmasked interrupts? Proceess them */
-    if (level == 7 || level > IPL_mask)
+    if (level != 0)
     {
         if (likely((SR & SR_S) == 0))
         {
@@ -682,9 +717,9 @@ void M68K_LRUInsert(struct M68KTranslationUnit *unit)
     LRU_InsertBlock(&LRU, unit);
 }
 
-int M68K_GetRequestedIRQ(struct M68KState *ctx)
+int M68K_GetPendingIRQ(struct M68KState *ctx, int mask)
 {
-    return GetRequestedIRQ(ctx);
+    return GetPendingIRQ(ctx, mask);
 }
 
 void InterpreterLoop()

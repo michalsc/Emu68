@@ -1014,6 +1014,9 @@ void ps_housekeeper()
             CheckStats();
 #endif
             uint32_t pin = LE32(*(gpio + 13));
+            /* No request: level 7 is a new one next time, see GetPendingIRQ() */
+            if (pin & (1 << PIN_IPL_ZERO))
+                __m68k_state->IPL_LAST = 0;
             ps_publish_ipl(__m68k_state, (pin & (1 << PIN_IPL_ZERO)) ? 0 : 1);
 
             if ((pin & (1 << PIN_RESET)) == 0 && ignore_reset == 0) {

@@ -38,7 +38,7 @@ void M68K_LRUInsert(struct M68KTranslationUnit *unit);
 void M68K_LRUInvalidateSpaces(uint32_t spaces);
 extern HostChainSlot *M68K_ExitSlot;
 void M68K_FastLoopMMU(void);
-int M68K_GetRequestedIRQ(struct M68KState *ctx);
+int M68K_GetPendingIRQ(struct M68KState *ctx, int mask);
 
 /* M68k_Interpreter.cpp, variant for the MMU */
 void M68K_MMU_RaiseTraceException(uint32_t address);
@@ -317,9 +317,9 @@ static void process_irq(struct M68KState *ctx)
     }
 #endif
 
-    const uint32_t level = M68K_GetRequestedIRQ(ctx);
+    const uint32_t level = M68K_GetPendingIRQ(ctx, (getSR() & SR_IPL) >> SRB_IPL);
 
-    if (level == 7 || level > ((getSR() & SR_IPL) >> SRB_IPL))
+    if (level != 0)
     {
         irq_level = level;
         sync_space();

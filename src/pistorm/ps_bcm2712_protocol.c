@@ -562,7 +562,9 @@ static inline void split_hw_write(uint32_t addr24, uint32_t data, uint32_t size)
         if (((addr24 & 0xFFFFFEu) == 0xdff09au || (addr24 & 0xFFFFFEu) == 0xdff09cu) && __m68k_state) {
             bcm2712_delay_ticks(8);
             rio = rd32le(RIO_SYNC_IN_VA);
-            ps_publish_ipl(__m68k_state, rio & 7u);
+            /* Level 7 may be a skew between the lines here, leave it to the housekeeper */
+            if ((rio & 7u) != 7u)
+                ps_publish_ipl(__m68k_state, rio & 7u);
         }
     }
 }
@@ -1544,7 +1546,7 @@ void ps_housekeeper(void) {
             wr32le(BCM2712_DMA_MIRROR_VA, rio);
             uint32_t pin = rio & 7u;
             if (pin == pin_prev) {
-                ps_publish_ipl(__m68k_state, pin);
+                ps_publish_ipl_filtered(__m68k_state, pin);
             }
             pin_prev = pin;
 

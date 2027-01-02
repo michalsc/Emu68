@@ -175,7 +175,7 @@ If this bit is set, Emu68 monitors writes by the CPU to blitter registers, and e
 
 ### JC2_DISOWN_IPL
 
-If this bit is set, the M68k does not see interrupts of the Amiga any more. The PowerPC takes them as external interrupt (vector ``0x500``) instead, as long as the Amiga requests an interrupt and ``MSR[EE]`` is set. The request is a level: Emu68 does not clear it, the interrupt is taken again until the PowerPC has acknowledged it in ``INTREQ``. The source has to be found with ``INTREQR`` and ``INTENAR``, the interrupt level is not reported.
+If this bit is set, the M68k does not see interrupts of the Amiga any more. The PowerPC takes them as external interrupt (vector ``0x500``) instead, as long as the Amiga requests an interrupt and ``MSR[EE]`` is set. The request is a level: Emu68 does not clear it, the interrupt is taken again until the PowerPC has acknowledged it in ``INTREQ``. The source has to be found with ``INTREQR`` and ``INTENAR``, the interrupt level is not reported. Level 7, which Paula never requests, is not passed to the PowerPC, except on PiStorm classic.
 
 The request follows the interrupt lines with a short delay. Reading ``INTREQR`` back after the acknowledge makes sure that the write has reached Paula, but the PowerPC may still get an interrupt without any source, which should be ignored.
 
