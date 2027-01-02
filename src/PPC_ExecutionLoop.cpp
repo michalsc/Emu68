@@ -396,8 +396,15 @@ void PPCMainLoop()
             uint32_t vector = 0;
 
             /* Check flags by the priority */
-            if (ctx->INT.EXT) {
+            const uint8_t ext = ctx->INT.EXT;
+
+            if (ext || ctx->INT.IPL) {
                 if (ctx->MSR & MSR_EE) {
+                    /*
+                        The request of the m68k is done with the delivery. INT.IPL is a level and
+                        stays until the guest has acknowledged the interrupt at Paula.
+                    */
+                    if (ext) ctx->INT.EXT = 0;
                     vector = 0x500;
                 }
             }
@@ -407,8 +414,6 @@ void PPCMainLoop()
                     vector = 0x900;
                 }
             }
-
-            if (vector == 0x500) ctx->INT.EXT = 0;
 
             if (vector) {
                 /*
@@ -700,6 +705,11 @@ static uint32_t g_ppc_hold = 0u;
 
 extern "C" void PPC_PauseForReset(void)
 {
+    /* The rebooting system needs the interrupts of the Amiga on the m68k again */
+    if (__m68k_state) {
+        __m68k_state->JIT_CONTROL2 &= ~JC2F_DISOWN_IPL;
+    }
+
     /* From now on the PPC core will not enter its main loop */
     __atomic_store_n(&g_ppc_hold, 1u, __ATOMIC_SEQ_CST);
 
@@ -862,6 +872,7 @@ extern "C" void StartupPPC()
 
         /* Chain pointers to flag causing interrupt on the counterpart */
         __m68k_state->PPC_EE_FLAG = &ppc.INT.EXT;
+        __m68k_state->PPC_IPL_FLAG = &ppc.INT.IPL;
         ppc.M68K_FLAG = &__m68k_state->INTF.PPC;
 
         /* Enable external interrupts on ARM - it doesn't mean PPC will get them */

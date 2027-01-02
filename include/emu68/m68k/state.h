@@ -101,6 +101,7 @@ struct M68KState
     uint32_t JIT_CONTROL2;
 
     volatile uint8_t * PPC_EE_FLAG;
+    volatile uint8_t * PPC_IPL_FLAG;    /* INT.IPL of the PPC, NULL until the PPC runs. See ps_ipl.h */
 
     uint64_t JIT_EPOCH;
 

@@ -35,6 +35,7 @@
 #include "globals.h"
 #include "mmu.h"
 #include "ps_protocol.h"
+#include "ps_ipl.h"
 #include "bcm2712_fan.h"
 #include "bcm2712_rp1.h"
 #include "support.h"
@@ -561,7 +562,7 @@ static inline void split_hw_write(uint32_t addr24, uint32_t data, uint32_t size)
         if (((addr24 & 0xFFFFFEu) == 0xdff09au || (addr24 & 0xFFFFFEu) == 0xdff09cu) && __m68k_state) {
             bcm2712_delay_ticks(8);
             rio = rd32le(RIO_SYNC_IN_VA);
-            __m68k_state->INTF.IPL = rio & 7u;
+            ps_publish_ipl(__m68k_state, rio & 7u);
         }
     }
 }
@@ -1210,7 +1211,7 @@ void ps_pulse_reset(void) {
         __m68k_state->INT64 = 0ULL;
         uint32_t rio_now = rd32le(RIO_SYNC_IN_VA);
         wr32le(BCM2712_DMA_MIRROR_VA, rio_now);
-        __m68k_state->INTF.IPL = rio_now & 7u;
+        ps_publish_ipl(__m68k_state, rio_now & 7u);
     }
 
     g_ignore_kbreset = 0;
@@ -1304,7 +1305,7 @@ void ps_handle_kbreset(struct M68KState *ctx) {
 
     uint32_t rio_now = rd32le(RIO_SYNC_IN_VA);
     wr32le(BCM2712_DMA_MIRROR_VA, rio_now);
-    ctx->INTF.IPL = rio_now & 7u;
+    ps_publish_ipl(ctx, rio_now & 7u);
 
     g_ignore_kbreset = 0;
     PPC_ResumeAfterReset();
@@ -1543,11 +1544,7 @@ void ps_housekeeper(void) {
             wr32le(BCM2712_DMA_MIRROR_VA, rio);
             uint32_t pin = rio & 7u;
             if (pin == pin_prev) {
-                __m68k_state->INTF.IPL = pin;
-                __asm__ volatile("" ::: "memory");
-                if (pin) {
-                    __asm__ volatile("sev" ::: "memory");
-                }
+                ps_publish_ipl(__m68k_state, pin);
             }
             pin_prev = pin;
 

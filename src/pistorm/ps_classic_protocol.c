@@ -16,20 +16,13 @@
 #include "tlsf.h"
 #include "ps_protocol.h"
 #include "M68k.h"
+#include "ps_ipl.h"
 #include "cache.h"
 #include "intc.h"
 #include "globals.h"
 
 volatile unsigned int *gpio;
 volatile unsigned int *gpclk;
-
-unsigned int gpfsel0;
-unsigned int gpfsel1;
-unsigned int gpfsel2;
-
-unsigned int gpfsel0_o;
-unsigned int gpfsel1_o;
-unsigned int gpfsel2_o;
 
 uint32_t INPUT[3] = {
     0, 0, 0
@@ -1021,12 +1014,7 @@ void ps_housekeeper()
             CheckStats();
 #endif
             uint32_t pin = LE32(*(gpio + 13));
-            __m68k_state->INTF.IPL = (pin & (1 << PIN_IPL_ZERO)) ? 0 : 1;
-
-            asm volatile("":::"memory");
-
-            if (__m68k_state->INTF.IPL)
-                asm volatile("sev":::"memory");
+            ps_publish_ipl(__m68k_state, (pin & (1 << PIN_IPL_ZERO)) ? 0 : 1);
 
             if ((pin & (1 << PIN_RESET)) == 0 && ignore_reset == 0) {
                 if (globals.soft_reset) {

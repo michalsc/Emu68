@@ -18,6 +18,7 @@
 #include "libdeflate.h"
 #include "ps_protocol.h"
 #include "M68k.h"
+#include "ps_ipl.h"
 #include "cache.h"
 #include "intc.h"
 
@@ -2418,12 +2419,7 @@ void ps_housekeeper()
             // Update IPL if and only if two subsequent IPL reads are the same.
             if ((pin & 7) == (pin_prev & 7))
             {
-                __m68k_state->INTF.IPL = ~pin & 7;
-
-                asm volatile("" ::: "memory");
-
-                if (__m68k_state->INTF.IPL)
-                    asm volatile("sev" ::: "memory");
+                ps_publish_ipl(__m68k_state, ~pin & 7);
             }
 
             pin_prev = pin;

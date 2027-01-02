@@ -45,6 +45,7 @@ struct PPCState
             volatile uint8_t RESET;
             volatile uint8_t DEC;
             volatile uint8_t MMU;   /* MMU work for the main loop, see src/aarch64/ppc_abort.c */
+            volatile uint8_t IPL;   /* Amiga IPL, a level: written by ps_publish_ipl() only, see ps_ipl.h */
         } INT;
         volatile uint64_t INT64;
     };
