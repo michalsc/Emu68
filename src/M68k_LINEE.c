@@ -6746,27 +6746,89 @@ static struct OpcodeDef InsnTable[4096] = {
 	[07750 ... 07771] = { EMIT_BFINS, NULL, 0, SR_NZVC, 2, 1, 0 },
 };
 
+/* Four byte swaps. With 68040 MMU active the look-ahead is limited to 24 bytes, too */
+#define BYTE_SWAP_MAX_INSN  12
+
+/*
+    Look for byte swaps, RO(R/L).W #8, Dn; SWAP Dn; RO(R/L).W #8, Dn. Instruction schedulers
+    interleave swaps of several registers, therefore find the longest sequence made of these
+    instructions only, where every swap which was started is also complete.
+
+    Returns number of m68k instructions in the sequence or 0 if there is none. Mask of swapped
+    data registers is stored in regs.
+*/
+static uint32_t MatchByteSwaps(uint16_t *insn_stream, uint8_t *regs)
+{
+    uint8_t step[8] = { 0 };
+    uint8_t seen = 0;
+    uint32_t open = 0;
+    uint32_t length = 0;
+
+    for (uint32_t i = 0; i < BYTE_SWAP_MAX_INSN; i++)
+    {
+        const uint16_t opcode = cache_read_16(ICACHE, (uintptr_t)&insn_stream[i]);
+        const uint8_t dn = opcode & 7;
+
+        if ((opcode & 0xfef8) == 0xe058 && step[dn] == 0)
+        {
+            step[dn] = 1;
+            seen |= 1 << dn;
+            open++;
+        }
+        else if ((opcode & 0xfff8) == 0x4840 && step[dn] == 1)
+        {
+            step[dn] = 2;
+        }
+        else if ((opcode & 0xfef8) == 0xe058 && step[dn] == 2)
+        {
+            step[dn] = 3;
+            open--;
+        }
+        else
+            break;
+
+        if (open == 0)
+        {
+            length = i + 1;
+            *regs = seen;
+        }
+    }
+
+    return length;
+}
+
 uint32_t EMIT_lineE(struct TranslatorContext *ctx)
 {
     uint16_t opcode = cache_read_16(ICACHE, (uintptr_t)ctx->tc_M68kCodePtr++);
+    uint8_t swap_regs = 0;
+    uint32_t swap_length = 0;
 
-    /* Special case: the combination of RO(R/L).W #8, Dn; SWAP Dn; RO(R/L).W, Dn
-        this is replaced by REV instruction */
-    if (((opcode & 0xfef8) == 0xe058) &&
-        cache_read_16(ICACHE, (uintptr_t)&ctx->tc_M68kCodePtr[0]) == (0x4840 | (opcode & 7)) &&
-        (cache_read_16(ICACHE, (uintptr_t)&ctx->tc_M68kCodePtr[1]) & 0xfeff) == (opcode & 0xfeff))
+    if ((opcode & 0xfef8) == 0xe058)
+        swap_length = MatchByteSwaps(ctx->tc_M68kCodePtr - 1, &swap_regs);
+
+    /* Special case: one or more byte swaps, every one of them is replaced by REV instruction */
+    if (swap_length != 0)
     {
-        uint8_t update_mask = M68K_GetSRMask(ctx->tc_M68kCodePtr + 1);
-        uint8_t reg = RA_MapM68kRegister(ctx, opcode & 7);
-        uint16_t third_opcode = cache_read_16(ICACHE, (uintptr_t)&ctx->tc_M68kCodePtr[1]);
-        bool is_ror = (third_opcode & 0x100) == 0;
+        /* Flags are set by the last instruction of the sequence */
+        uint16_t *last_insn = ctx->tc_M68kCodePtr + swap_length - 2;
+        uint16_t last_opcode = cache_read_16(ICACHE, (uintptr_t)last_insn);
+        uint8_t update_mask = M68K_GetSRMask(last_insn);
+        bool is_ror = (last_opcode & 0x100) == 0;
 
-        RA_SetDirtyM68kRegister(ctx, opcode & 7);
+        for (uint8_t dn = 0; dn < 8; dn++)
+        {
+            if (swap_regs & (1 << dn))
+            {
+                uint8_t swap_reg = RA_MapM68kRegister(ctx, dn);
+                RA_SetDirtyM68kRegister(ctx, dn);
+                EMIT(ctx, rev(swap_reg, swap_reg));
+            }
+        }
 
-        EMIT(ctx, rev(reg, reg));
+        uint8_t reg = RA_MapM68kRegister(ctx, last_opcode & 7);
 
-        EMIT_AdvancePC(ctx, 6);
-        ctx->tc_M68kCodePtr += 2;
+        EMIT_AdvancePC(ctx, 2 * swap_length);
+        ctx->tc_M68kCodePtr += swap_length - 1;
 
         if (update_mask)
         {
@@ -6801,7 +6863,7 @@ uint32_t EMIT_lineE(struct TranslatorContext *ctx)
             }
         }
 
-        return 3;
+        return swap_length;
     }
     else if (InsnTable[opcode & 0xfff].od_Emit) {
         return InsnTable[opcode & 0xfff].od_Emit(ctx, opcode);
