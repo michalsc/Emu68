@@ -129,8 +129,11 @@ double expm1(double x)
 	if (hx >= 0x4043687A) {  /* if |x|>=56*ln2 */
 		if (isnan(x))
 			return x + x;
-		if (sign)
-			return -1;
+		if (sign) {
+			/* Only -infinity gives exactly -1. Round finite inputs in the active mode. */
+			static const volatile double tiny = 0x1p-56;
+			return hx == 0x7ff00000 ? -1.0 : tiny - 1.0;
+		}
 		if (x > o_threshold) {
 			x *= 0x1p1023;
 			return x;
