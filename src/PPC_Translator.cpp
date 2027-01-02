@@ -1683,14 +1683,15 @@ static inline uintptr_t PPC_Translate(uint32_t *PPCCodePtr, uint32_t *InsnCount)
 
         insn_consumed = EmitINSN(&local_translator);
 
-        /* The range of the CRC. Code outside the page of translated units is not a part of them */
-        if (code_fetch.contains((uint32_t)(uintptr_t)local_translator.getPC()))
-        {
-            if (local_translator.getPC() < ppc_low)
-                ppc_low = local_translator.getPC();
-            if (local_translator.getPC() + 4 > ppc_high)
-                ppc_high = local_translator.getPC() + 4;
-        }
+        /*
+            The range of the CRC: the instructions which were translated, only. The target of a branch is
+            added once the translation goes on there. If the unit ends at the branch the target may be
+            anywhere, e.g. in low memory for a branch from the vectors at 0xfff00000.
+        */
+        if (in_code < ppc_low)
+            ppc_low = in_code;
+        if (in_code + insn_consumed > ppc_high)
+            ppc_high = in_code + insn_consumed;
 
         local_translator.tc_InsnCount += insn_consumed;
         
