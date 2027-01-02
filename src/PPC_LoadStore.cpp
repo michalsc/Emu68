@@ -1658,7 +1658,10 @@ static void transferFPR(PPCTranslatorContext *tc, uint8_t fr, uint8_t addr, bool
     }
 }
 
-/* lfsu, lfdu, stfsu, stfdu: rA = rA + d, then the access at rA */
+/*
+    lfsu, lfdu, stfsu, stfdu: access at rA + d, then rA = rA + d. rA must not change before the access:
+    if it faults, the instruction is restarted with the old rA (see emu68/ppc/ppc_record.h).
+*/
 static int loadStoreFPRUpdate(PPCTranslatorContext *tc, Opcode opcode, bool store, bool single)
 {
     uint8_t fr = opcode.u8(6, 10);
@@ -1671,16 +1674,18 @@ static int loadStoreFPRUpdate(PPCTranslatorContext *tc, Opcode opcode, bool stor
     FPUCheck fc(tc);
 
     GPR base = tc->mapGPRForReadAndWrite(ra);
+    GPR ea = GPR::allocate();
 
-    addDisplacement(tc, base, base, d);
-    transferFPR(tc, fr, base, store, single);
+    addDisplacement(tc, ea, base, d);
+    transferFPR(tc, fr, ea, store, single);
+    tc->emit( mov_reg(base, ea));
 
     tc->advancePC(4);
 
     return 1;
 }
 
-/* FPU X forms: ea = (rA|0) + rB, update forms write ea to rA */
+/* FPU X forms: ea = (rA|0) + rB, update forms write ea to rA after the access */
 static int loadStoreFPRIndexed(PPCTranslatorContext *tc, Opcode opcode, bool store, bool single, bool update)
 {
     uint8_t fr = opcode.u8(6, 10);
@@ -1698,9 +1703,11 @@ static int loadStoreFPRIndexed(PPCTranslatorContext *tc, Opcode opcode, bool sto
         transferFPR(tc, fr, reg_rb, store, single);
     } else if (update) {
         GPR reg_ra = tc->mapGPRForReadAndWrite(ra);
+        GPR ea = GPR::allocate();
 
-        tc->emit( add_reg(reg_ra, reg_ra, reg_rb, LSL, 0));
-        transferFPR(tc, fr, reg_ra, store, single);
+        tc->emit( add_reg(ea, reg_ra, reg_rb, LSL, 0));
+        transferFPR(tc, fr, ea, store, single);
+        tc->emit( mov_reg(reg_ra, ea));
     } else {
         GPR reg_ra = tc->mapGPRForRead(ra);
         GPR ea = GPR::allocate();
